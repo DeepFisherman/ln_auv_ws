@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+WS_ROOT="/home/ln/code/auv_ws"
+RUNNER="$WS_ROOT/scripts/run_hierarchical_training.sh"
+
+if [[ ! -f "$RUNNER" ]]; then
+  echo "[rl_training_cpu_constraint.train_ppo] runner not found: $RUNNER"
+  exit 2
+fi
+
+# Cap CPU-heavy math backends so Gazebo physics thread is less likely to starve.
+: "${OMP_NUM_THREADS:=1}"
+: "${MKL_NUM_THREADS:=1}"
+: "${OPENBLAS_NUM_THREADS:=1}"
+: "${NUMEXPR_NUM_THREADS:=1}"
+: "${BLIS_NUM_THREADS:=1}"
+
+export OMP_NUM_THREADS
+export MKL_NUM_THREADS
+export OPENBLAS_NUM_THREADS
+export NUMEXPR_NUM_THREADS
+export BLIS_NUM_THREADS
+
+echo "[rl_training_cpu_constraint.train_ppo] thread caps: OMP=$OMP_NUM_THREADS MKL=$MKL_NUM_THREADS OPENBLAS=$OPENBLAS_NUM_THREADS NUMEXPR=$NUMEXPR_NUM_THREADS BLIS=$BLIS_NUM_THREADS"
+
+exec "$RUNNER" "$@"

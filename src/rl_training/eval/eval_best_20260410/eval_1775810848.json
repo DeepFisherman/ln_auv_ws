@@ -1,0 +1,82 @@
+{
+  "timestamp": 1775810848,
+  "config_path": "/home/ln/code/auv_ws/src/rt_bridge/config/hierarchical_ppo.yaml",
+  "model_path": "/home/ln/code/auv_ws/src/rl_training/models/ppo_20260409_173124/best_model.zip",
+  "host": "127.0.0.1",
+  "port": 9900,
+  "deterministic_eval": true,
+  "n_eval_episodes": 5,
+  "max_eval_steps": 1200,
+  "tb_dir": "/home/ln/code/auv_ws/src/rl_training/tb/eval_best_20260410",
+  "tb_step": 3450,
+  "mean_reward": -792.5333054199815,
+  "std_reward": 873.4932510941153,
+  "mean_episode_length": 690.0,
+  "path_completed_rate": 0.2,
+  "reward_terms": {
+    "backtrack": -0.002028985507246377,
+    "depth": -0.16825940474215073,
+    "energy": -0.01819223083155263,
+    "fail_penalty": -0.0011594202898550724,
+    "fail_terminal": -0.0463768115942029,
+    "goal": 0.028985507246376812,
+    "heading": -0.3893886378622983,
+    "lookahead": -0.7126045568781154,
+    "progress": 0.5086632732253286,
+    "progress_corridor": -0.13396757444332152,
+    "smooth": -0.016857805326831107,
+    "stall": -0.015072463768115942,
+    "total": -1.1485989940605075,
+    "tracking": -0.1563027038712643,
+    "tracking_abs": -0.14826458300398962,
+    "tracking_improve": -0.008038120867274796,
+    "yaw_rate": -0.026037179417258367
+  },
+  "episodes": [
+    {
+      "total_reward": -955.6034907698631,
+      "steps": 571,
+      "terminated": true,
+      "truncated": false,
+      "path_completed": false,
+      "final_path_index": 51,
+      "fail_reason": "path_deviation"
+    },
+    {
+      "total_reward": -2134.599477663636,
+      "steps": 938,
+      "terminated": true,
+      "truncated": false,
+      "path_completed": false,
+      "final_path_index": 83,
+      "fail_reason": "goal_escape"
+    },
+    {
+      "total_reward": -1138.8109237253666,
+      "steps": 645,
+      "terminated": true,
+      "truncated": false,
+      "path_completed": false,
+      "final_path_index": 27,
+      "fail_reason": "path_deviation"
+    },
+    {
+      "total_reward": -143.81346382200718,
+      "steps": 611,
+      "terminated": true,
+      "truncated": false,
+      "path_completed": false,
+      "final_path_index": 55,
+      "fail_reason": "goal_escape"
+    },
+    {
+      "total_reward": 410.1608288809657,
+      "steps": 685,
+      "terminated": true,
+      "truncated": false,
+      "path_completed": true,
+      "final_path_index": 90,
+      "fail_reason": ""
+    }
+  ]
+}

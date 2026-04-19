@@ -1,0 +1,203 @@
+rt_bridge_server:
+  ros__parameters:
+    namespace: helix_revolute
+    tcp_host: 0.0.0.0
+    tcp_port: 9900
+
+    control_dt: 0.1
+    inner_loop_hz: 50.0
+    max_episode_steps: 3500
+    waypoint_tolerance: 0.22
+    goal_reach_tolerance: 1.00
+    goal_escape_distance: 4.50
+
+    max_surge_thrust: 30.0
+    max_vertical_thrust: 30.0
+    max_mid_yaw_rad: 0.78539816339
+
+    u0: 0.3
+    delta_u_max: 0.8
+    surge_action_sign: 1.0
+    surge_output_sign: -1.0
+    delta_max_rad: 0.78539816339
+    delta_z_max: 2.0
+    action_rate_limit_surge: 3.0
+    action_rate_limit_bend: 3.0
+    action_rate_limit_depth: 3.0
+
+    surge_kp: 35.0
+    surge_ki: 5.0
+    surge_kd: 2.0
+    surge_integral_limit: 8.0
+    surge_thrust_limit: 84.0
+    surge_thrust_rate_limit: 180.0
+    surge_antiwindup: 0.2
+
+    bend_kp: 12.0
+    bend_kd: 2.5
+    bend_effort_limit: 30.0
+    bend_effort_to_angle_gain: 0.012
+    bend_angle_limit: 0.78539816339
+    bend_rate_limit: 0.8
+    bend_acc_limit: 5.0
+
+    depth_kp: 50.0
+    depth_ki: 8.0
+    depth_kd: 12.0
+    depth_integral_limit: 10.0
+    depth_thrust_limit: 55.0
+    depth_thrust_rate_limit: 200.0
+    depth_antiwindup: 0.2
+    depth_ref_filter_tau: 0.25
+
+    w_p: 7.0
+    progress_corridor_lat: 2.0
+    progress_corridor_depth: 1.5
+    w_progress_offtrack: 0.5
+    w_track: 5.0
+    w_track_abs: 0.30
+    track_huber_delta: 0.35
+    track_depth_alpha: 1.2
+    scale_track: 25.0
+    w_head: 2.0
+    w_la: 3.0
+    w_depth: 1.0
+    w_yaw_rate: 0.3
+    w_energy: 0.02
+    w_smooth: 0.2
+    w_stall: 1.0
+    w_back: 1.0
+    w_fail: 1.0
+    r_goal: 100.0
+    r_waypoint: 20.0
+    r_fail: -40.0
+
+    curriculum_enable_path_points: true
+    curriculum_step_stage1_end: 150000
+    curriculum_step_stage2_end: 250000
+    curriculum_path_points_stage1: 4
+    curriculum_path_points_stage2: 7
+    curriculum_path_points_stage3: 10
+
+    progress_scale: 1.0
+    eps_s: 0.02
+    eps_v: 0.03
+    eps_b: 0.02
+
+    max_lateral_error: 6.0
+    max_depth_error: 4.0
+    max_roll_deg: 60.0
+    max_pitch_deg: 55.0
+    unstable_grace_steps_after_reset: 30
+    unstable_min_episode_steps_to_check: 40
+    unstable_consecutive_steps_to_fail: 4
+    workspace_x_min: -250.0
+    workspace_x_max: 250.0
+    workspace_y_min: -250.0
+    workspace_y_max: 250.0
+    workspace_z_min: -120.0
+    workspace_z_max: -20.0
+
+    lookahead_steps: 4
+    kappa_near_offset: 2
+    kappa_look_offset: 6
+    kappa_scale: 0.25
+
+    dr_enable_thruster_gain: true
+    dr_surge_gain_min: 0.9
+    dr_surge_gain_max: 1.1
+    dr_vertical_gain_min: 0.9
+    dr_vertical_gain_max: 1.1
+    dr_enable_sensor_noise: true
+    dr_sensor_noise_std: 0.01
+
+    dr_apply_flow_speed: false
+    dr_apply_damping: false
+    dr_apply_delay: false
+    dr_apply_init_yaw_bias: false
+    dr_apply_init_depth_bias: false
+
+    path_type: spline10
+    path_depth: -60.0
+    path_num_points: 10
+    path_line_step: 2.0
+    path_circle_radius: 6.0
+    path_min_depth: -65.0
+    path_max_depth: -55.0
+    path_min_horizontal_step: 5.0
+    path_max_horizontal_step: 8.0
+    path_max_climb_angle_deg: 15.0
+    path_min_waypoint_spacing: 3.5
+    path_spline_samples_per_segment: 10
+
+    path_seed: -1
+    path_seed_strategy: random
+    path_seed_stride: 1
+    path_seed_min: 0
+    path_seed_max: 2147483647
+
+    path_frame_id: world
+    publish_path_on_reset: true
+    path_publish_period_sec: 0.5
+    pose_source: both
+    enable_base_tf_broadcast: true
+    base_tf_max_rate_hz: 10.0
+
+    reset_use_set_entity_state: true
+    reset_call_reset_world: false
+    reset_call_reset_simulation: false
+    entity_name: helix_revolute
+    reset_x: 0.0
+    reset_y: 0.0
+    reset_z: -60.0
+    reset_roll: 0.0
+    reset_pitch: 0.0
+    reset_yaw: 0.0
+    collision_topic: ''
+
+training:
+  env:
+    host: 127.0.0.1
+    port: 9900
+    obs_dim: 22
+    action_dim: 3
+    timeout_sec: 15.0
+    tanh_action: true
+    reset_options:
+      include_path: true
+      seed_strategy: random
+
+  ppo:
+    seed: 1
+    device: auto
+    total_timesteps: 2000000
+    n_steps: 2048
+    batch_size: 256
+    learning_rate: 0.0003
+    gamma: 0.99
+    gae_lambda: 0.95
+    clip_range: 0.2
+    ent_coef: 0.003
+    vf_coef: 0.5
+    max_grad_norm: 0.5
+    n_epochs: 10
+    policy_kwargs:
+      net_arch: [256, 256]
+      activation: swish
+      ortho_init: true
+      log_std_init: -0.5
+
+  output:
+    root: /home/ln/code/auv_ws/src/rl_training
+    run_name: ''
+    save_freq: 50000
+    log_reward_breakdown: true
+
+  evaluation:
+    eval_freq: 25000
+    n_eval_episodes: 3
+    max_eval_steps: 1200
+    deterministic: true
+    save_best_model: true
+    best_model_name: best_model
+

@@ -1,0 +1,213 @@
+<?xml version="1.0" ?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="helix_revolute">
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_joint" type="fixed">
+      <origin xyz="0 0 0.001" rpy="0 0 0" />
+      <parent link="base_footprint"/>
+      <child link="base_link" />
+  </joint>
+  <link
+    name="front_base_link">
+    <inertial>
+      <origin
+        xyz="0.058211 3.0755E-10 0.00049076"
+        rpy="0 0 0" />
+      <mass
+        value="0.29642" />
+      <inertia
+        ixx="0.00077872"
+        ixy="-3.3686E-12"
+        ixz="1.9089E-06"
+        iyy="0.00095322"
+        iyz="-4.8927E-12"
+        izz="0.00096705" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/front_base_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/front_base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="front_thruster_Link">
+    <inertial>
+      <origin
+        xyz="0.013753 0.003139 -0.0049824"
+        rpy="0 0 0" />
+      <mass
+        value="0.043214" />
+      <inertia
+        ixx="2.9983E-05"
+        ixy="-2.1181E-06"
+        ixz="-2.6465E-06"
+        iyy="3.1561E-05"
+        iyz="1.8566E-06"
+        izz="3.0181E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/front_thruster_Link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.78039 0.76078 0.74118 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/front_thruster_Link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="front_thruster"
+    type="continuous">
+    <origin
+      xyz="0.15484 0 0"
+      rpy="0 0 0" />
+    <parent
+      link="front_base_link" />
+    <child
+      link="front_thruster_Link" />
+    <axis
+      xyz="-1 0 0" />
+  </joint>
+  <link
+    name="back_base_Link">
+    <inertial>
+      <origin
+        xyz="-0.058211 -3.0755E-10 0.00049076"
+        rpy="0 0 0" />
+      <mass
+        value="0.29642" />
+      <inertia
+        ixx="0.00077872"
+        ixy="-3.3686E-12"
+        ixz="-1.9089E-06"
+        iyy="0.00095322"
+        iyz="4.8927E-12"
+        izz="0.00096705" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/back_base_Link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/back_base_Link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="back_base"
+    type="fixed">
+    <origin
+      xyz="-0.08 0 0"
+      rpy="0 0 0" />
+    <parent
+      link="front_base_link" />
+    <child
+      link="back_base_Link" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="back_thruster_link">
+    <inertial>
+      <origin
+        xyz="-0.020295 -0.0020721 0.0006577"
+        rpy="0 0 0" />
+      <mass
+        value="0.041531" />
+      <inertia
+        ixx="3.801E-05"
+        ixy="-5.0095E-06"
+        ixz="2.5988E-06"
+        iyy="5.6153E-05"
+        iyz="9.2566E-07"
+        izz="5.4499E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/back_thruster_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.78039 0.76078 0.74118 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://helix_revolute/meshes/back_thruster_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="back_thruster"
+    type="continuous">
+    <origin
+      xyz="-0.15984 0 0"
+      rpy="0 0 0" />
+    <parent
+      link="back_base_Link" />
+    <child
+      link="back_thruster_link" />
+    <axis
+      xyz="1 0 0" />
+  </joint>
+</robot>

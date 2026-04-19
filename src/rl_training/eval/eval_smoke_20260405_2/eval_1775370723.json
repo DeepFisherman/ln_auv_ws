@@ -1,0 +1,42 @@
+{
+  "timestamp": 1775370723,
+  "config_path": "/home/ln/code/auv_ws/hierarchical_ppo.yaml",
+  "model_path": "/home/ln/code/auv_ws/src/rl_training/models/ppo_20260404_233852/best_model.zip",
+  "host": "127.0.0.1",
+  "port": 9900,
+  "deterministic_eval": true,
+  "n_eval_episodes": 1,
+  "max_eval_steps": 120,
+  "tb_dir": "/home/ln/code/auv_ws/src/rl_training/tb/eval_smoke_20260405_2",
+  "tb_step": 59,
+  "mean_reward": -25.78093292597998,
+  "std_reward": 0.0,
+  "mean_episode_length": 59.0,
+  "path_completed_rate": 0.0,
+  "reward_terms": {
+    "backtrack": 0.0,
+    "depth": -0.0922253297507708,
+    "energy": -0.014950680118158317,
+    "fail_penalty": -0.01694915254237288,
+    "fail_terminal": -0.423728813559322,
+    "goal": 0.0,
+    "heading": -0.015561662680836301,
+    "lateral": -0.0633036154441572,
+    "lookahead": -0.004165822018145742,
+    "progress": 0.22987307868758386,
+    "smooth": -0.002054662336193107,
+    "stall": -0.03389830508474576,
+    "total": -0.4369649648471183
+  },
+  "episodes": [
+    {
+      "total_reward": -25.78093292597998,
+      "steps": 59,
+      "terminated": true,
+      "truncated": false,
+      "path_completed": false,
+      "final_path_index": 15,
+      "fail_reason": "unstable"
+    }
+  ]
+}

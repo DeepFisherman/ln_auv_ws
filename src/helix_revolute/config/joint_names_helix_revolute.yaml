@@ -1,0 +1,5 @@
+controller_joint_names:
+	- 'helix_revolute/mid_yaw_joint'
+	- 'helix_revolute/front_thruster_joint'
+	- 'helix_revolute/back_thruster_joint'
+	- 'helix_revolute/vertical_thruster_joint'

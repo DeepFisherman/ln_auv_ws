@@ -1,0 +1,373 @@
+<?xml version="1.0"?>
+<robot name="helix_revolute" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="namespace" default="helix_revolute"/>
+
+  <xacro:property name="ns" value="$(arg namespace)"/>
+
+  <!-- Geometric model: two horizontal cylinders -->
+  <xacro:property name="body_radius" value="0.06"/>   <!-- 120 mm diameter -->
+  <xacro:property name="body_length" value="0.14"/>   <!-- 140 mm length -->
+  <xacro:property name="body_gap" value="0.085"/>     <!-- 85 mm gap between two cylinders -->
+  <xacro:property name="body_center_offset" value="${0.5 * (body_length + body_gap)}"/>
+  <xacro:property name="half_body_length" value="${0.5 * body_length}"/>
+  <xacro:property name="half_body_gap" value="${0.5 * body_gap}"/>
+  <xacro:property name="thruster_x" value="0.15734"/>
+  <xacro:property name="cob_z" value="0.015"/>
+
+  <!-- Buoyancy/mass target: robot density matches water density -->
+  <xacro:property name="fluid_density" value="1028.0"/>
+  <xacro:property name="robot_density" value="${fluid_density}"/>
+  <xacro:property name="body_volume" value="${pi * body_radius * body_radius * body_length}"/>
+  <xacro:property name="base_mass" value="0.20"/>
+  <xacro:property name="body_mass" value="1.242"/>
+  <xacro:property name="front_back_thruster_mass" value="0.295"/>
+  <xacro:property name="vertical_thruster_mass" value="0.005"/>
+  <xacro:property name="total_robot_mass" value="${base_mass + 2.0 * body_mass + 2.0 * front_back_thruster_mass + vertical_thruster_mass}"/>
+  <!-- Split neutral displacement evenly across front/back hydrodynamic links. -->
+  <xacro:property name="buoyancy_trim_scale" value="1.0"/>
+  <xacro:property name="body_buoyancy_volume" value="${(total_robot_mass / (2.0 * fluid_density)) * buoyancy_trim_scale}"/>
+
+  <!-- Inertia tensors from CAD (given in kg*mm^2), converted to SI kg*m^2 (x1e-6). -->
+  <!-- Front/back base body tensor about COM, aligned with output frame. -->
+  <xacro:property name="body_ixx" value="0.002758593"/>
+  <xacro:property name="body_ixy" value="0.000061018"/>
+  <xacro:property name="body_ixz" value="-0.000001395"/>
+  <xacro:property name="body_iyy" value="0.001990952"/>
+  <xacro:property name="body_iyz" value="-0.000006771"/>
+  <xacro:property name="body_izz" value="0.002804303"/>
+
+  <!-- Front/back thruster tensor about COM, aligned with output frame. -->
+  <xacro:property name="thruster_ixx" value="0.000343975"/>
+  <xacro:property name="thruster_ixy" value="0.000051654"/>
+  <xacro:property name="thruster_ixz" value="-0.000002451"/>
+  <xacro:property name="thruster_iyy" value="0.000258003"/>
+  <xacro:property name="thruster_iyz" value="-0.000019366"/>
+  <xacro:property name="thruster_izz" value="0.000391955"/>
+
+  <xacro:property name="thruster_rotor_constant" value="0.0060"/>
+  <xacro:property name="vertical_rotor_constant" value="0.0100"/>
+
+  <link name="${ns}/base_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="${base_mass}"/>
+      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.002" iyz="0" izz="0.002"/>
+    </inertial>
+  </link>
+
+  <link name="${ns}/front_base_link">
+    <inertial>
+      <origin xyz="${half_body_length} 0 0" rpy="0 0 0"/>
+      <mass value="${body_mass}"/>
+      <inertia ixx="${body_ixx}" ixy="${body_ixy}" ixz="${body_ixz}" iyy="${body_iyy}" iyz="${body_iyz}" izz="${body_izz}"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://helix_revolute/meshes/front_base_link.STL"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="${half_body_length} 0 0" rpy="0 ${pi / 2.0} 0"/>
+      <geometry>
+        <cylinder radius="${body_radius}" length="${body_length}"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="${ns}/base_to_front" type="fixed">
+    <origin xyz="${half_body_gap} 0 0" rpy="0 0 0"/>
+    <parent link="${ns}/base_link"/>
+    <child link="${ns}/front_base_link"/>
+  </joint>
+
+  <!-- Keep the front link as a distinct Gazebo physics link so underwater plugin can attach to it. -->
+  <gazebo reference="${ns}/base_to_front">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+
+  <link name="${ns}/back_base_link">
+    <inertial>
+      <origin xyz="${-half_body_length} 0 0" rpy="0 0 0"/>
+      <mass value="${body_mass}"/>
+      <inertia ixx="${body_ixx}" ixy="${body_ixy}" ixz="${body_ixz}" iyy="${body_iyy}" iyz="${body_iyz}" izz="${body_izz}"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://helix_revolute/meshes/back_base_Link.STL"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="${-half_body_length} 0 0" rpy="0 ${pi / 2.0} 0"/>
+      <geometry>
+        <cylinder radius="${body_radius}" length="${body_length}"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="${ns}/mid_yaw_joint" type="revolute">
+    <!-- Use full body_gap here so the effective front-back base spacing is 85 mm. -->
+    <origin xyz="${-body_gap} 0 0" rpy="0 0 0"/>
+    <parent link="${ns}/front_base_link"/>
+    <child link="${ns}/back_base_link"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="${-pi / 4.0}" upper="${pi / 4.0}" effort="12.0" velocity="1.2"/>
+    <dynamics damping="3.2" friction="0.9"/>
+  </joint>
+
+  <link name="${ns}/front_thruster_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="${front_back_thruster_mass}"/>
+      <inertia ixx="${thruster_ixx}" ixy="${thruster_ixy}" ixz="${thruster_ixz}" iyy="${thruster_iyy}" iyz="${thruster_iyz}" izz="${thruster_izz}"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://helix_revolute/meshes/front_thruster_Link.STL"/>
+      </geometry>
+    </visual>
+    <!-- Gazebo may ignore joint pose without a collision geometry; keep this negligible volume. -->
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="1e-6" length="1e-6"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="${ns}/front_thruster_joint" type="continuous">
+    <origin xyz="${thruster_x} 0 0" rpy="0 0 0"/>
+    <parent link="${ns}/front_base_link"/>
+    <child link="${ns}/front_thruster_link"/>
+    <axis xyz="-1 0 0"/>
+  </joint>
+
+  <gazebo reference="${ns}/front_thruster_link">
+    <selfCollide>false</selfCollide>
+  </gazebo>
+
+  <link name="${ns}/back_thruster_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="${front_back_thruster_mass}"/>
+      <inertia ixx="${thruster_ixx}" ixy="${thruster_ixy}" ixz="${thruster_ixz}" iyy="${thruster_iyy}" iyz="${thruster_iyz}" izz="${thruster_izz}"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://helix_revolute/meshes/back_thruster_link.STL"/>
+      </geometry>
+    </visual>
+    <!-- Gazebo may ignore joint pose without a collision geometry; keep this negligible volume. -->
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="1e-6" length="1e-6"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="${ns}/back_thruster_joint" type="continuous">
+    <origin xyz="${-thruster_x} 0 0" rpy="0 0 0"/>
+    <parent link="${ns}/back_base_link"/>
+    <child link="${ns}/back_thruster_link"/>
+    <axis xyz="-1 0 0"/>
+  </joint>
+
+  <gazebo reference="${ns}/back_thruster_link">
+    <selfCollide>false</selfCollide>
+  </gazebo>
+
+  <link name="${ns}/vertical_thruster_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="${vertical_thruster_mass}"/>
+      <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+    </inertial>
+    <!-- Keep a tiny collision so Gazebo reliably keeps this link in physics updates. -->
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="1e-6" length="1e-6"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="${ns}/vertical_thruster_joint" type="continuous">
+    <origin xyz="${-half_body_gap} 0 -0.06" rpy="0 0 0"/>
+    <parent link="${ns}/front_base_link"/>
+    <child link="${ns}/vertical_thruster_link"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <gazebo reference="${ns}/vertical_thruster_link">
+    <selfCollide>false</selfCollide>
+  </gazebo>
+
+  <!-- Mid-yaw joint control plugin (position + optional velocity command) -->
+  <gazebo>
+    <plugin name="${ns}_mid_yaw_joint_control" filename="libhelix_mid_yaw_joint_control.so">
+      <ros>
+        <namespace>/${ns}</namespace>
+      </ros>
+      <joint_name>${ns}/mid_yaw_joint</joint_name>
+      <position_topic>mid_yaw/position_cmd</position_topic>
+      <velocity_topic>mid_yaw/velocity_cmd</velocity_topic>
+      <joint_state_topic>joint_states</joint_state_topic>
+      <joint_state_name>${ns}/mid_yaw_joint</joint_state_name>
+      <max_abs_position>${pi / 4.0}</max_abs_position>
+      <max_torque>3.0</max_torque>
+      <kp>8.0</kp>
+      <kd>3.0</kd>
+      <velocity_kp>0.25</velocity_kp>
+      <passive_damping>2.8</passive_damping>
+      <command_timeout_sec>0.6</command_timeout_sec>
+      <max_abs_velocity_cmd>0.3</max_abs_velocity_cmd>
+      <max_command_rate>0.45</max_command_rate>
+      <position_deadband>0.005</position_deadband>
+      <soft_limit_margin>0.25</soft_limit_margin>
+      <max_torque_rate>4.0</max_torque_rate>
+      <static_breakaway_torque>0.8</static_breakaway_torque>
+      <enable_reversal_guard>true</enable_reversal_guard>
+      <reversal_guard_angle>0.20</reversal_guard_angle>
+      <reversal_hold_sec>0.6</reversal_hold_sec>
+      <publish_rate_hz>50.0</publish_rate_hz>
+    </plugin>
+  </gazebo>
+
+  <!-- Ground-truth odometry for bridge input topic /<ns>/pose_gt -->
+  <gazebo>
+    <plugin name="${ns}_pose_gt" filename="libgazebo_ros_p3d.so">
+      <ros>
+        <namespace>/${ns}</namespace>
+      </ros>
+      <body_name>${ns}/front_base_link</body_name>
+      <topic_name>pose_gt</topic_name>
+      <frame_name>world</frame_name>
+      <gaussian_noise>0.0</gaussian_noise>
+      <update_rate>50.0</update_rate>
+    </plugin>
+  </gazebo>
+
+  <!-- Two-link underwater hydrodynamics -->
+  <gazebo>
+    <plugin name="${ns}_underwater_object" filename="libuuv_underwater_object_ros_plugin.so">
+      <fluid_density>${fluid_density}</fluid_density>
+      <flow_velocity_topic>hydrodynamics/current_velocity</flow_velocity_topic>
+      <debug>0</debug>
+
+      <link name="${ns}/front_base_link">
+        <neutrally_buoyant>0</neutrally_buoyant>
+        <volume>${body_buoyancy_volume}</volume>
+        <box>
+          <width>${2.0 * body_radius}</width>
+          <length>${body_length}</length>
+          <height>${2.0 * body_radius}</height>
+        </box>
+        <center_of_buoyancy>${half_body_length} 0 ${cob_z}</center_of_buoyancy>
+        <hydrodynamic_model>
+          <type>fossen</type>
+          <added_mass>
+            0.00 0 0 0 0 0
+            0 0.00 0 0 0 0
+            0 0 0.00 0 0 0
+            0 0 0 0.00 0 0
+            0 0 0 0 0.00 0
+            0 0 0 0 0 0.00
+          </added_mass>
+          <linear_damping>
+            -0.8 -2.5 -2.5 -0.03 -0.15 -0.15
+          </linear_damping>
+          <linear_damping_forward_speed>
+            -0.08 0 0 0 0 0
+          </linear_damping_forward_speed>
+          <quadratic_damping>
+            -1.5 -6.0 -6.0 -0.06 -0.25 -0.25
+          </quadratic_damping>
+        </hydrodynamic_model>
+      </link>
+
+      <link name="${ns}/back_base_link">
+        <neutrally_buoyant>0</neutrally_buoyant>
+        <volume>${body_buoyancy_volume}</volume>
+        <box>
+          <width>${2.0 * body_radius}</width>
+          <length>${body_length}</length>
+          <height>${2.0 * body_radius}</height>
+        </box>
+        <center_of_buoyancy>${-half_body_length} 0 ${cob_z}</center_of_buoyancy>
+        <hydrodynamic_model>
+          <type>fossen</type>
+          <added_mass>
+            0.00 0 0 0 0 0
+            0 0.00 0 0 0 0
+            0 0 0.00 0 0 0
+            0 0 0 0.00 0 0
+            0 0 0 0 0.00 0
+            0 0 0 0 0 0.00
+          </added_mass>
+          <linear_damping>
+            -0.8 -2.5 -2.5 -0.03 -0.15 -0.15
+          </linear_damping>
+          <linear_damping_forward_speed>
+            -0.08 0 0 0 0 0
+          </linear_damping_forward_speed>
+          <quadratic_damping>
+            -1.5 -6.0 -6.0 -0.06 -0.25 -0.25
+          </quadratic_damping>
+        </hydrodynamic_model>
+      </link>
+    </plugin>
+  </gazebo>
+
+  <!-- Thruster plugins: topic map -> /<ns>/thrusters/id_[0|1|2]/input -->
+  <gazebo>
+    <plugin name="${ns}_thruster_0" filename="libuuv_thruster_ros_plugin.so">
+      <linkName>${ns}/front_thruster_link</linkName>
+      <jointName>${ns}/front_thruster_joint</jointName>
+      <thrusterID>0</thrusterID>
+      <dynamics>
+        <type>FirstOrder</type>
+        <timeConstant>0.03</timeConstant>
+      </dynamics>
+      <conversion>
+        <type>Basic</type>
+        <rotorConstant>${thruster_rotor_constant}</rotorConstant>
+      </conversion>
+    </plugin>
+  </gazebo>
+
+  <gazebo>
+    <plugin name="${ns}_thruster_1" filename="libuuv_thruster_ros_plugin.so">
+      <linkName>${ns}/back_thruster_link</linkName>
+      <jointName>${ns}/back_thruster_joint</jointName>
+      <thrusterID>1</thrusterID>
+      <dynamics>
+        <type>FirstOrder</type>
+        <timeConstant>0.03</timeConstant>
+      </dynamics>
+      <conversion>
+        <type>Basic</type>
+        <rotorConstant>${thruster_rotor_constant}</rotorConstant>
+      </conversion>
+    </plugin>
+  </gazebo>
+
+  <gazebo>
+    <plugin name="${ns}_thruster_2" filename="libuuv_thruster_ros_plugin.so">
+      <linkName>${ns}/vertical_thruster_link</linkName>
+      <jointName>${ns}/vertical_thruster_joint</jointName>
+      <thrusterID>2</thrusterID>
+      <dynamics>
+        <type>FirstOrder</type>
+        <timeConstant>0.03</timeConstant>
+      </dynamics>
+      <conversion>
+        <type>Basic</type>
+        <rotorConstant>${vertical_rotor_constant}</rotorConstant>
+      </conversion>
+    </plugin>
+  </gazebo>
+</robot>
