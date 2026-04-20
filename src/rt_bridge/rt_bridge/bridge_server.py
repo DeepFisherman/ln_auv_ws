@@ -1202,13 +1202,15 @@ class RtBridgeServer(Node):
     # ----------------------------- Observation and reward -----------------------------
     def _build_obs_vector(self, state: Dict[str, float], tracking: Dict[str, Any]) -> List[float]:
         z_error = state['z'] - self._z_ref
+        e_lat = float(tracking.get('e_lat', 0.0))
+        e_depth_path = float(tracking.get('e_depth_path', 0.0))
         kappa_near_norm = clamp(float(tracking.get('kappa_near', 0.0)) / self.kappa_scale, -1.0, 1.0)
         kappa_look_norm = clamp(float(tracking.get('kappa_look', 0.0)) / self.kappa_scale, -1.0, 1.0)
 
         obs = [
             tracking['p_near_b'][0],
-            tracking['p_near_b'][1],
-            tracking['p_near_b'][2],
+            e_lat,
+            e_depth_path,
             tracking['p_look_b'][0],
             tracking['p_look_b'][1],
             tracking['p_look_b'][2],
