@@ -1,5 +1,7 @@
 import argparse
+import json
 import os
+import socket
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -65,6 +67,7 @@ def main() -> None:
 
     from .config_utils import load_hierarchical_config
     from .eval_utils import (
+        BendDiagnosticCallback,
         CurriculumTrainStepCallback,
         EpisodeEndReasonCallback,
         PeriodicPathEvalCallback,
@@ -89,7 +92,7 @@ def main() -> None:
 
     host = args.host.strip() or str(env_cfg.get('host', '127.0.0.1'))
     port = int(args.port if args.port is not None else env_cfg.get('port', 9900))
-    obs_dim = int(env_cfg.get('obs_dim', 21))
+    obs_dim = int(env_cfg.get('obs_dim', 22))
     action_dim = int(env_cfg.get('action_dim', 3))
     timeout_sec = float(env_cfg.get('timeout_sec', 15.0))
     tanh_action = bool(env_cfg.get('tanh_action', True))
@@ -200,6 +203,26 @@ def main() -> None:
 
     vecnorm_path = os.path.join(models_dir, 'vecnormalize.pkl')
 
+    # Pre-flight health check: verify bridge is alive before starting training
+    print(f'Pre-flight: checking bridge at tcp://{host}:{port} ...')
+    try:
+        health_sock = socket.create_connection((host, port), timeout=5.0)
+        health_sock.settimeout(5.0)
+        hf = health_sock.makefile('rwb')
+        hf.write((json.dumps({'cmd': 'ping'}) + '\n').encode('utf-8'))
+        hf.flush()
+        ping_raw = hf.readline()
+        hf.close()
+        health_sock.close()
+        if ping_raw:
+            print('Pre-flight: bridge is alive ✓')
+        else:
+            print('Pre-flight WARNING: bridge ping returned empty response')
+    except Exception as exc:
+        print(f'ERROR: bridge at tcp://{host}:{port} is not reachable ({exc}).')
+        print('Make sure start_training_stack.sh has completed successfully before running training.')
+        raise RuntimeError(f'Bridge unreachable: {exc}')
+
     model = PPO(
         'MlpPolicy',
         vec_env,
@@ -244,8 +267,9 @@ def main() -> None:
     )
 
     callback_items = [
-        CurriculumTrainStepCallback(),
+        CurriculumTrainStepCallback(eval_env=eval_env),
         EpisodeEndReasonCallback(),
+        BendDiagnosticCallback(log_interval=2048, verbose=1),
         vecnorm_callback,
         checkpoint_callback,
         eval_callback,

@@ -23,20 +23,21 @@ Visualization Manager:
       Description Topic:
         Value: /robot_description
     - Class: rviz_default_plugins/Path
-      Name: PlannedPath
+      Name: SplinePath
       Enabled: true
       Topic:
-        Value: /rt_bridge/trajectory_path
+        Value: /helix_revolute/rt_bridge/spline_path
       Color: 0; 255; 0
       Line Style: Lines
       Line Width: 0.03
-    - Class: rviz_default_plugins/PointStamped
-      Name: TargetPoint
+    - Class: rviz_default_plugins/Path
+      Name: WaypointPath
       Enabled: true
       Topic:
-        Value: /rt_bridge/target_point
+        Value: /helix_revolute/rt_bridge/waypoint_path
       Color: 255; 120; 0
-      Radius: 0.08
+      Line Style: Lines
+      Line Width: 0.02
     - Class: rviz_default_plugins/Odometry
       Name: PoseGT
       Enabled: true

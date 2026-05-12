@@ -12,6 +12,7 @@ from launch_ros.actions import Node
 
 def _launch_setup(context, *args, **kwargs):
     namespace = LaunchConfiguration('namespace').perform(context)
+    use_sim_time = LaunchConfiguration('use_sim_time')
 
     pkg_dir = get_package_share_directory('helix_revolute')
     xacro_file = os.path.join(pkg_dir, 'urdf', 'helix_revolute.urdf.xacro')
@@ -35,6 +36,7 @@ def _launch_setup(context, *args, **kwargs):
             name='joint_state_publisher_gui',
             namespace=namespace,
             output='screen',
+            parameters=[{'use_sim_time': use_sim_time}],
         )
 
     rsp = Node(
@@ -43,7 +45,10 @@ def _launch_setup(context, *args, **kwargs):
         name='robot_state_publisher',
         namespace=namespace,
         output='screen',
-        parameters=[{'robot_description': robot_description}],
+        parameters=[
+            {'robot_description': robot_description},
+            {'use_sim_time': use_sim_time},
+        ],
     )
 
     rviz = Node(
@@ -51,6 +56,7 @@ def _launch_setup(context, *args, **kwargs):
         executable='rviz2',
         name='rviz2',
         output='screen',
+        parameters=[{'use_sim_time': use_sim_time}],
         additional_env={
             'QT_QPA_PLATFORM': 'xcb',
             'QT_OPENGL': 'software',
@@ -73,6 +79,7 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument('namespace', default_value='helix_revolute'),
+            DeclareLaunchArgument('use_sim_time', default_value='true'),
             DeclareLaunchArgument('use_gui_jsp', default_value='false'),
             DeclareLaunchArgument('rviz_config', default_value=default_rviz),
             OpaqueFunction(function=_launch_setup),

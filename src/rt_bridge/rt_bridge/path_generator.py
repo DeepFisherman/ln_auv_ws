@@ -78,9 +78,9 @@ class WaypointPathGenerator:
     def reset(self, start_position: Sequence[float], seed: Optional[int] = None) -> None:
         rng = self._rng if seed is None else random.Random(int(seed))
 
-        sx, sy, _ = start_position
+        sx, sy, sz = start_position
         if self.path_type == 'spline10':
-            self._waypoints = self._build_constrained_waypoints(rng)
+            self._waypoints = self._build_constrained_waypoints(rng, (float(sx), float(sy), float(sz)))
             self._spline_points = self._build_cubic_bspline_samples(self._waypoints)
         elif self.path_type == 'circle':
             self._waypoints = self._build_circle(sx, sy)
@@ -188,12 +188,16 @@ class WaypointPathGenerator:
     def _clamp_depth(self, z: float) -> float:
         return max(self.min_depth, min(self.max_depth, float(z)))
 
-    def _build_constrained_waypoints(self, rng: random.Random) -> List[Vec3]:
+    def _build_constrained_waypoints(self, rng: random.Random, start_position: Vec3) -> List[Vec3]:
+        sx, sy, sz = start_position
         points: List[Vec3] = [
-            (0.0, 0.0, self._clamp_depth(-60.0)),
-            (5.0, 0.0, self._clamp_depth(-60.0)),
+            (sx, sy, self._clamp_depth(sz)),
+            (sx + self.min_horizontal_step, sy, self._clamp_depth(sz)),
         ]
 
+        # Only the first two points are fixed to align the initial path with the
+        # robot heading. Point 2 and all later waypoints use the normal random
+        # constrained generation below.
         heading = 0.0
         max_pitch_tan = math.tan(math.radians(self.max_climb_angle_deg))
 

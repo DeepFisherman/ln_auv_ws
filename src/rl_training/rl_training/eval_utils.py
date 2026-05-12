@@ -15,17 +15,15 @@ DEFAULT_REWARD_TERM_NAMES = [
     'progress',
     'progress_corridor',
     'tracking',
-    'heading',
-    'lookahead',
-    'heading_improve',
-    'depth',
-    'turn_align',
-    'yaw_rate',
-    'speed_track',
-    'energy',
-    'smooth',
+    'head_abs',
+    'head_improve',
+    'head',
+    'course_abs',
+    'sideslip',
+    'course',
+    'near',
+    'depth_smooth',
     'stall',
-    'backtrack',
     'fail_penalty',
     'fail_terminal',
     'goal',
@@ -42,17 +40,14 @@ def infer_expected_reward_terms(reward_cfg: Dict[str, Any]) -> List[str]:
         ('w_p', 'progress'),
         ('w_progress_offtrack', 'progress_corridor'),
         ('w_track', 'tracking'),
-        ('w_head', 'heading'),
-        ('w_la', 'lookahead'),
-        ('w_heading_improve', 'heading_improve'),
-        ('w_depth', 'depth'),
-        ('w_turn_align', 'turn_align'),
-        ('w_yaw_rate', 'yaw_rate'),
-        ('w_speed_track', 'speed_track'),
-        ('w_energy', 'energy'),
-        ('w_smooth', 'smooth'),
+        ('w_head_abs', 'head_abs'),
+        ('w_head', 'head'),
+        ('head_improve_clip', 'head_improve'),
+        ('w_course_abs', 'course_abs'),
+        ('w_sideslip', 'sideslip'),
+        ('w_near', 'near'),
+        ('w_depth_smooth', 'depth_smooth'),
         ('w_stall', 'stall'),
-        ('w_back', 'backtrack'),
         ('w_fail', 'fail_penalty'),
         ('r_fail', 'fail_terminal'),
         ('r_waypoint', 'waypoint'),
@@ -176,6 +171,16 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
     truncated = False
     last_info = dict(info)
 
+    # Per-step tracking accumulators
+    e_lat_list: List[float] = []
+    e_depth_list: List[float] = []
+    psi_look_list: List[float] = []
+    course_err_list: List[float] = []
+    bend_cmd_list: List[float] = []
+    bend_actual_list: List[float] = []
+    speed_norm_list: List[float] = []
+    reward_step_list: List[float] = []
+
     for _ in range(max_steps):
         action, _ = model.predict(obs, deterministic=deterministic)
         obs, reward, terminated, truncated, info = _step_single_env(env, action)
@@ -188,18 +193,46 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
         else:
             trajectory.append(_obs_xyz(obs))
 
+        # Collect tracking metrics from info
+        e_lat_list.append(float(info.get('e_lat', 0.0)))
+        e_depth_list.append(float(info.get('e_depth_path', 0.0)))
+        psi_look_list.append(float(info.get('psi_look', 0.0)))
+        course_err_list.append(float(info.get('course_err', 0.0)))
+        bend_cmd_list.append(float(info.get('bend_cmd', 0.0)))
+        bend_actual_list.append(float(info.get('bend_actual_rad', info.get('delta_ref', 0.0))))
+        speed_norm_list.append(float(info.get('speed_norm', 0.0)))
+        reward_step_list.append(float(reward))
+
         if terminated or truncated:
             break
 
+    n = max(1, len(trajectory))
+
     return {
         'total_reward': float(total_reward),
-        'steps': len(trajectory),
+        'steps': n,
         'terminated': bool(terminated),
         'truncated': bool(truncated),
         'trajectory_xyz': trajectory,
         'path_completed': bool(last_info.get('path_completed', False)),
         'final_path_index': int(last_info.get('path_index', 0)),
+        'path_size': int(last_info.get('path_size', 1)),
         'fail_reason': str(last_info.get('fail_reason', '')),
+        # Tracking accuracy summary
+        'tracking_metrics': {
+            'e_lat_abs_mean': float(sum(abs(v) for v in e_lat_list) / n),
+            'e_lat_abs_max': float(max(abs(v) for v in e_lat_list)),
+            'e_depth_abs_mean': float(sum(abs(v) for v in e_depth_list) / n),
+            'e_depth_abs_max': float(max(abs(v) for v in e_depth_list)),
+            'psi_look_abs_mean_deg': float(sum(abs(v) for v in psi_look_list) / n * 180.0 / math.pi),
+            'psi_look_abs_max_deg': float(max(abs(v) for v in psi_look_list) * 180.0 / math.pi),
+            'course_err_abs_mean_deg': float(sum(abs(v) for v in course_err_list) / n * 180.0 / math.pi),
+            'course_err_abs_max_deg': float(max(abs(v) for v in course_err_list) * 180.0 / math.pi),
+            'bend_cmd_abs_mean_rad': float(sum(abs(v) for v in bend_cmd_list) / n),
+            'bend_actual_abs_mean_rad': float(sum(abs(v) for v in bend_actual_list) / n),
+            'speed_norm_mean': float(sum(speed_norm_list) / n),
+            'reward_per_step_mean': float(total_reward / n),
+        },
     }
 
 
@@ -305,8 +338,9 @@ class VecNormalizeSaveCallback(BaseCallback):
 class CurriculumTrainStepCallback(BaseCallback):
     """Propagate global training step to env resets for curriculum scheduling."""
 
-    def __init__(self, verbose: int = 0) -> None:
+    def __init__(self, eval_env=None, verbose: int = 0) -> None:
         super().__init__(verbose=verbose)
+        self.eval_env = eval_env
 
     def _push_step(self) -> None:
         if self.training_env is None:
@@ -315,7 +349,13 @@ class CurriculumTrainStepCallback(BaseCallback):
             self.training_env.env_method('set_train_step', int(self.num_timesteps))
         except Exception:
             if self.verbose:
-                print('[CurriculumTrainStepCallback] failed to push train_step to env')
+                print('[CurriculumTrainStepCallback] failed to push train_step to training_env')
+        if self.eval_env is not None:
+            try:
+                self.eval_env.env_method('set_train_step', int(self.num_timesteps))
+            except Exception:
+                if self.verbose:
+                    print('[CurriculumTrainStepCallback] failed to push train_step to eval_env')
 
     def _on_training_start(self) -> None:
         self._push_step()
@@ -400,6 +440,164 @@ class EpisodeEndReasonCallback(BaseCallback):
         return True
 
 
+class BendDiagnosticCallback(BaseCallback):
+    """Monitor mid-yaw (bend) axis control health during training.
+
+    Collects per-step bend diagnostic fields from env info and periodically
+    prints a summary + logs rolling stats to TensorBoard.  Designed to catch:
+      - RL policy outputting near-zero bend actions (exploration collapse)
+      - Bend PD saturation (effort / rate / angle limits hit)
+      - Divergence between delta_ref target and actual joint angle
+    """
+
+    def __init__(
+        self,
+        log_interval: int = 2048,
+        warn_action_std_threshold: float = 0.03,
+        warn_delta_err_deg: float = 10.0,
+        verbose: int = 0,
+    ) -> None:
+        super().__init__(verbose=verbose)
+        self.log_interval = max(1, int(log_interval))
+        self.warn_action_std_threshold = float(warn_action_std_threshold)
+        self.warn_delta_err_rad = math.radians(abs(float(warn_delta_err_deg)))
+
+        # Per-step accumulators (reset each log_interval)
+        self._buf_action_raw: List[float] = []
+        self._buf_action_filt: List[float] = []
+        self._buf_delta_ref: List[float] = []
+        self._buf_bend_cmd: List[float] = []
+        self._buf_bend_actual: List[float] = []
+        self._buf_bend_delta_err: List[float] = []
+        self._buf_bend_effort: List[float] = []
+        self._count_effort_saturated: int = 0
+        self._count_angle_saturated: int = 0
+        self._total_steps: int = 0
+
+    def _on_step(self) -> bool:
+        infos = self.locals.get('infos', None)
+        if not isinstance(infos, list):
+            return True
+
+        for info in infos:
+            if not isinstance(info, dict):
+                continue
+
+            # Collect scalar fields (skip the first few steps of an episode where values are stale)
+            a_raw = float(info.get('bend_action_raw', info.get('a_bend', 0.0)))
+            a_filt = float(info.get('bend_action_filt', 0.0))
+            d_ref = float(info.get('delta_ref', 0.0))
+            b_cmd = float(info.get('bend_cmd', 0.0))
+            b_act = float(info.get('bend_actual_rad', 0.0))
+            b_err = float(info.get('bend_delta_err', 0.0))
+            b_eff = float(info.get('bend_effort', 0.0))
+
+            self._buf_action_raw.append(a_raw)
+            self._buf_action_filt.append(a_filt)
+            self._buf_delta_ref.append(d_ref)
+            self._buf_bend_cmd.append(b_cmd)
+            self._buf_bend_actual.append(b_act)
+            self._buf_bend_delta_err.append(b_err)
+            self._buf_bend_effort.append(b_eff)
+
+            if bool(info.get('bend_effort_saturated', False)):
+                self._count_effort_saturated += 1
+            if bool(info.get('bend_angle_saturated', False)):
+                self._count_angle_saturated += 1
+
+            self._total_steps += 1
+
+        # Periodic summary
+        if self._total_steps >= self.log_interval:
+            self._flush()
+        return True
+
+    def _flush(self) -> None:
+        if not self._buf_action_raw:
+            return
+
+        arr_raw = np.array(self._buf_action_raw, dtype=np.float64)
+        arr_filt = np.array(self._buf_action_filt, dtype=np.float64)
+        arr_dref = np.array(self._buf_delta_ref, dtype=np.float64)
+        arr_cmd = np.array(self._buf_bend_cmd, dtype=np.float64)
+        arr_act = np.array(self._buf_bend_actual, dtype=np.float64)
+        arr_err = np.array(self._buf_bend_delta_err, dtype=np.float64)
+        arr_eff = np.array(self._buf_bend_effort, dtype=np.float64)
+
+        n = len(arr_raw)
+
+        # --- TensorBoard aggregates ---
+        self.logger.record('bend_diag/action_raw_mean', float(np.mean(arr_raw)))
+        self.logger.record('bend_diag/action_raw_std', float(np.std(arr_raw)))
+        self.logger.record('bend_diag/action_raw_abs_max', float(np.max(np.abs(arr_raw))))
+        self.logger.record('bend_diag/delta_ref_abs_mean', float(np.mean(np.abs(arr_dref))))
+        self.logger.record('bend_diag/delta_ref_abs_max', float(np.max(np.abs(arr_dref))))
+        self.logger.record('bend_diag/bend_cmd_abs_mean', float(np.mean(np.abs(arr_cmd))))
+        self.logger.record('bend_diag/bend_cmd_abs_max', float(np.max(np.abs(arr_cmd))))
+        self.logger.record('bend_diag/bend_actual_abs_mean', float(np.mean(np.abs(arr_act))))
+        self.logger.record('bend_diag/bend_actual_abs_max', float(np.max(np.abs(arr_act))))
+        self.logger.record('bend_diag/delta_err_abs_mean_deg', float(np.mean(np.abs(arr_err))) * 180.0 / math.pi)
+        self.logger.record('bend_diag/delta_err_abs_max_deg', float(np.max(np.abs(arr_err))) * 180.0 / math.pi)
+        self.logger.record('bend_diag/effort_abs_mean', float(np.mean(np.abs(arr_eff))))
+        self.logger.record('bend_diag/effort_abs_max', float(np.max(np.abs(arr_eff))))
+        self.logger.record('bend_diag/effort_saturated_ratio', float(self._count_effort_saturated / max(1, n)))
+        self.logger.record('bend_diag/angle_saturated_ratio', float(self._count_angle_saturated / max(1, n)))
+
+        # --- Console summary ---
+        lines = [
+            f'[BendDiag] train_step={self.num_timesteps} samples={n}',
+            f'  action_raw  | mean={np.mean(arr_raw):+.4f} std={np.std(arr_raw):.4f} |abs|_max={np.max(np.abs(arr_raw)):.4f}',
+            f'  action_filt | mean={np.mean(arr_filt):+.4f} std={np.std(arr_filt):.4f} |abs|_max={np.max(np.abs(arr_filt)):.4f}',
+            f'  delta_ref   | |mean|={np.mean(np.abs(arr_dref)):.4f} rad  max|ref|={np.max(np.abs(arr_dref)):.4f} rad',
+            f'  bend_cmd    | |mean|={np.mean(np.abs(arr_cmd)):.4f} rad  max|cmd|={np.max(np.abs(arr_cmd)):.4f} rad',
+            f'  bend_actual | |mean|={np.mean(np.abs(arr_act)):.4f} rad  max|act|={np.max(np.abs(arr_act)):.4f} rad',
+            f'  delta_err   | |mean|={np.mean(np.abs(arr_err))*180/math.pi:.2f}deg  max|err|={np.max(np.abs(arr_err))*180/math.pi:.2f}deg',
+            f'  bend_effort | |mean|={np.mean(np.abs(arr_eff)):.2f}  max|eff|={np.max(np.abs(arr_eff)):.2f}  (limit={self._get_bend_effort_limit():.1f})',
+            f'  saturations | effort={self._count_effort_saturated}/{n}  angle={self._count_angle_saturated}/{n}',
+        ]
+        print('\n'.join(lines))
+
+        # --- Warnings ---
+        action_std = float(np.std(arr_raw))
+        if action_std < self.warn_action_std_threshold:
+            print(
+                f'[BendDiag] ⚠ WARNING: bend action std={action_std:.5f} < threshold={self.warn_action_std_threshold}. '
+                'Policy may have collapsed — bend exploration is near zero. '
+                'Consider increasing ent_coef or log_std_init.'
+            )
+
+        mean_abs_err_deg = float(np.mean(np.abs(arr_err))) * 180.0 / math.pi
+        if mean_abs_err_deg > float(self.warn_delta_err_rad) * 180.0 / math.pi:
+            print(
+                f'[BendDiag] ⚠ WARNING: mean |delta_err|={mean_abs_err_deg:.1f}deg > threshold. '
+                'Bend tracking is poor — check PD gains or bend_effort_to_angle_gain.'
+            )
+
+        # Reset buffers
+        self._buf_action_raw.clear()
+        self._buf_action_filt.clear()
+        self._buf_delta_ref.clear()
+        self._buf_bend_cmd.clear()
+        self._buf_bend_actual.clear()
+        self._buf_bend_delta_err.clear()
+        self._buf_bend_effort.clear()
+        self._count_effort_saturated = 0
+        self._count_angle_saturated = 0
+        self._total_steps = 0
+
+    def _get_bend_effort_limit(self) -> float:
+        # Attempt to read the bridge parameter; fall back to a reasonable default
+        try:
+            import rclpy  # defer import
+            return 30.0  # hardcoded fallback — actual limit is set via YAML
+        except Exception:
+            return 30.0
+
+    def _on_training_end(self) -> None:
+        if self._buf_action_raw:
+            self._flush()
+
+
 class PeriodicPathEvalCallback(BaseCallback):
     """Periodic evaluator that writes metrics and trajectory files to eval dir."""
 
@@ -446,19 +644,38 @@ class PeriodicPathEvalCallback(BaseCallback):
             return_episode_rewards=False,
         )
 
-        rollout = rollout_trajectory(
-            self.model,
-            self.eval_env,
-            max_steps=self.max_rollout_steps,
-            deterministic=self.deterministic,
-        )
+        # Collect multi-episode rollouts for aggregate tracking metrics
+        rollouts = []
+        for _ in range(3):  # first 3 episodes for detailed tracking
+            r = rollout_trajectory(
+                self.model,
+                self.eval_env,
+                max_steps=self.max_rollout_steps,
+                deterministic=self.deterministic,
+            )
+            rollouts.append(r)
+
+        # Primary trajectory (from first rollout for backward compat)
+        primary_rollout = rollouts[0]
+
+        # Aggregate tracking metrics
+        agg_metrics = {
+            'n_episodes': len(rollouts),
+            'completed': int(sum(1 for r in rollouts if r.get('path_completed', False))),
+            'completed_rate': float(sum(1 for r in rollouts if r.get('path_completed', False)) / len(rollouts)),
+        }
+        for key in primary_rollout.get('tracking_metrics', {}):
+            vals = [r['tracking_metrics'].get(key, 0.0) for r in rollouts]
+            agg_metrics[key + '_avg'] = float(sum(vals) / len(vals))
 
         payload = {
             'timestamp': int(time.time()),
             'train_step': int(self.num_timesteps),
             'mean_reward': float(mean_reward),
             'std_reward': float(std_reward),
-            'trajectory_eval': rollout,
+            'trajectory_eval': primary_rollout,  # backward compatible
+            'eval_episodes': rollouts,
+            'aggregate_metrics': agg_metrics,
         }
         out_file = os.path.join(self.eval_dir, f'eval_{self.num_timesteps:09d}.json')
         with open(out_file, 'w', encoding='utf-8') as f:

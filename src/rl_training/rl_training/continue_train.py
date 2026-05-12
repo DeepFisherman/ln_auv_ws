@@ -87,7 +87,7 @@ def main() -> None:
 
     host = args.host.strip() or str(env_cfg.get('host', '127.0.0.1'))
     port = int(args.port if args.port is not None else env_cfg.get('port', 9900))
-    obs_dim = int(env_cfg.get('obs_dim', 21))
+    obs_dim = int(env_cfg.get('obs_dim', 22))
     action_dim = int(env_cfg.get('action_dim', 3))
     timeout_sec = float(env_cfg.get('timeout_sec', 15.0))
     tanh_action = bool(env_cfg.get('tanh_action', True))

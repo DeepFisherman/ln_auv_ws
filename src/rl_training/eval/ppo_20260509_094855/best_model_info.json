@@ -1,0 +1,8 @@
+{
+  "timestamp": 1778294716,
+  "train_step": 25000,
+  "best_mean_reward": -1103.5080744,
+  "std_reward_at_best": 508.98908878641254,
+  "best_model_zip": "/home/ln/code/auv_ws/src/rl_training/models/ppo_20260509_094855/best_model.zip",
+  "source_eval_file": "/home/ln/code/auv_ws/src/rl_training/eval/ppo_20260509_094855/eval_000025000.json"
+}

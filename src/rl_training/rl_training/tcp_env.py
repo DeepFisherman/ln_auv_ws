@@ -15,7 +15,7 @@ class TcpAuvEnv(gym.Env):
         self,
         host: str = '127.0.0.1',
         port: int = 9900,
-        obs_dim: int = 21,
+        obs_dim: int = 22,
         action_dim: int = 3,
         timeout_sec: float = 15.0,
         tanh_action: bool = True,
@@ -67,23 +67,51 @@ class TcpAuvEnv(gym.Env):
             self._connect()
         assert self._file is not None
 
-        try:
-            self._file.write((json.dumps(payload) + '\n').encode('utf-8'))
-            self._file.flush()
-            raw = self._file.readline()
-        except (socket.timeout, OSError):
+        for attempt in range(2):
+            try:
+                self._file.write((json.dumps(payload) + '\n').encode('utf-8'))
+                self._file.flush()
+                raw = self._file.readline()
+            except (socket.timeout, OSError, AttributeError):
+                self._connect()
+                try:
+                    self._file.write((json.dumps(payload) + '\n').encode('utf-8'))
+                    self._file.flush()
+                    raw = self._file.readline()
+                except (socket.timeout, OSError, AttributeError):
+                    raw = b''
+                break  # after retry, use whatever we got
+
+            if raw:
+                break  # success
+            # Empty response on first try — reconnect and retry once
             self._connect()
-            self._file.write((json.dumps(payload) + '\n').encode('utf-8'))
-            self._file.flush()
-            raw = self._file.readline()
 
         if not raw:
-            raise RuntimeError('No response from rt_bridge TCP server')
+            raise RuntimeError(
+                'No response from rt_bridge TCP server — bridge process may have crashed. '
+                'Check bridge and gzserver logs.'
+            )
 
         response = json.loads(raw.decode('utf-8').strip())
         if not response.get('ok', False):
             raise RuntimeError(f'rt_bridge error: {response}')
         return response
+
+    def check_alive(self) -> bool:
+        """Quick check if the bridge is still responding. Returns False without raising."""
+        try:
+            ping_sock = socket.create_connection((self.host, self.port), timeout=2.0)
+            ping_sock.settimeout(2.0)
+            pf = ping_sock.makefile('rwb')
+            pf.write((json.dumps({'cmd': 'ping'}) + '\n').encode('utf-8'))
+            pf.flush()
+            raw = pf.readline()
+            pf.close()
+            ping_sock.close()
+            return bool(raw)
+        except Exception:
+            return False
 
     def _fit_vector(self, values: Sequence[float], dim: int) -> np.ndarray:
         vec = np.asarray(values, dtype=np.float32).reshape(-1)

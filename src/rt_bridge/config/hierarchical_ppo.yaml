@@ -15,78 +15,75 @@ rt_bridge_server:
     max_vertical_thrust: 30.0
     max_mid_yaw_rad: 0.78539816339
 
-    u0: 0.22
+    u0: 0.18
     delta_u_max: 0.45
     surge_action_sign: 1.0
     surge_output_sign: -1.0
     delta_max_rad: 0.78539816339
-    delta_z_max: 2.0
+    delta_z_max: 1.2
     action_rate_limit_surge: 2.0
-    action_rate_limit_bend: 5.5
-    action_rate_limit_depth: 2.5
-    surge_turn_reduction_gain: 1.8
-    surge_turn_min_scale: 0.45
-    bend_ff_gain: 1.4
-    bend_ff_limit: 0.35
+    action_rate_limit_bend: 3
+    action_rate_limit_depth: 1.5
 
     surge_kp: 35.0
     surge_ki: 5.0
     surge_kd: 2.0
     surge_integral_limit: 8.0
-    surge_thrust_limit: 84.0
+    surge_thrust_limit: 30.0
     surge_thrust_rate_limit: 180.0
     surge_antiwindup: 0.2
 
     bend_kp: 16.0
     bend_kd: 3.2
     bend_effort_limit: 30.0
-    bend_effort_to_angle_gain: 0.02
+    bend_effort_to_angle_gain: 0.05
     bend_angle_limit: 0.78539816339
-    bend_rate_limit: 1.2
+    bend_rate_limit: 2.0
     bend_acc_limit: 8.0
 
-    depth_kp: 50.0
+    depth_kp: 35.0
     depth_ki: 8.0
-    depth_kd: 12.0
+    depth_kd: 14.0
     depth_integral_limit: 10.0
-    depth_thrust_limit: 55.0
-    depth_thrust_rate_limit: 200.0
+    depth_thrust_limit: 30.0
+    depth_thrust_rate_limit: 80.0
     depth_antiwindup: 0.2
-    depth_ref_filter_tau: 0.25
+    depth_ref_filter_tau: 0.35
 
     w_p: 5.0
-    progress_corridor_lat: 1.0
-    progress_corridor_depth: 0.8
-    w_progress_offtrack: 1.2
-    progress_outside_gate_min: 0.15
-    w_track: 6.0
-    w_track_abs: 0.70
-    track_huber_delta: 0.25
-    track_depth_alpha: 1.4
+    progress_corridor_lat: 0.40
+    progress_corridor_depth: 0.40
+    w_progress_offtrack: 2.5
+    progress_outside_gate_min: 0.00
+    w_track: 10.0
+    w_track_abs: 1.80
+    track_improve_clip: 0.1
+    w_near: 0.04
+    near_track_threshold: 0.05
+    track_huber_delta: 0.20
+    track_depth_alpha: 1.20
     scale_track: 25.0
-    w_head: 2.4
-    w_la: 3.8
-    w_heading_improve: 1.2
-    w_depth: 1.2
-    w_turn_align: 0.45
-    turn_align_scale: 0.20
-    w_yaw_rate: 0.20
-    yaw_rate_penalty_deadband: 0.7
-    w_speed_track: 0.25
-    w_energy: 0.03
-    w_smooth: 0.15
-    w_stall: 1.2
-    w_back: 1.5
+    w_head_abs: 12.0
+    w_head: 2.0
+    head_improve_clip: 0.04
+    w_course_abs: 2.0
+    w_sideslip: 1.0
+    course_min_speed: 0.05
+    sideslip_deadband: 0.10
+    w_depth_smooth: 0.0
+    w_stall: 2.0
+    stall_min_episode_steps_to_check: 25
+    stall_consecutive_steps_to_fail: 8
     w_fail: 1.0
     r_goal: 100.0
     r_waypoint: 0.0
     r_fail: -40.0
 
     curriculum_enable_path_points: true
-    curriculum_step_stage1_end: 200000
-    curriculum_step_stage2_end: 300000
-    curriculum_path_points_stage1: 4
-    curriculum_path_points_stage2: 6
+    curriculum_step_stage1_end: 400000
+    curriculum_step_stage2_end: 700000
+    curriculum_path_points_stage1: 5
+    curriculum_path_points_stage2: 7
     curriculum_path_points_stage3: 10
 
     progress_scale: 1.0
@@ -94,8 +91,8 @@ rt_bridge_server:
     eps_v: 0.03
     eps_b: 0.02
 
-    max_lateral_error: 4.5
-    max_depth_error: 3.0
+    max_lateral_error: 3.5
+    max_depth_error: 2.5
     max_roll_deg: 60.0
     max_pitch_deg: 55.0
     unstable_grace_steps_after_reset: 30
@@ -127,6 +124,30 @@ rt_bridge_server:
     dr_apply_init_yaw_bias: false
     dr_apply_init_depth_bias: false
 
+    hydro_env_enable: false
+    hydro_env_enter_x: 30.0
+    hydro_env_exit_x: 25.0
+    hydro_env_transition_duration_sec: 5.0
+    hydro_env_update_rate_hz: 10.0
+    hydro_env_service_prefix: ''
+    hydro_env_min_delta: 0.000001
+    hydro_env_water:
+      fluid_density: 1028.0
+      added_mass_scaling: 1.0
+      damping_scaling: 1.0
+      added_mass_offset: 0.0
+      linear_damping_offset: 0.0
+      linear_forward_speed_damping_offset: 0.0
+      nonlinear_damping_offset: 0.0
+    hydro_env_glycerol:
+      fluid_density: 1028.0
+      added_mass_scaling: 1.0
+      damping_scaling: 1.0
+      added_mass_offset: 0.0
+      linear_damping_offset: 0.0
+      linear_forward_speed_damping_offset: 0.0
+      nonlinear_damping_offset: 0.0
+
     path_type: spline10
     path_depth: -60.0
     path_num_points: 10
@@ -136,7 +157,7 @@ rt_bridge_server:
     path_max_depth: -55.0
     path_min_horizontal_step: 5.0
     path_max_horizontal_step: 8.0
-    path_max_climb_angle_deg: 15.0
+    path_max_climb_angle_deg: 20.0
     path_min_waypoint_spacing: 3.5
     path_spline_samples_per_segment: 10
 
@@ -171,8 +192,8 @@ training:
     port: 9900
     obs_dim: 22
     action_dim: 3
-    timeout_sec: 15.0
-    tanh_action: true
+    timeout_sec: 20.0
+    tanh_action: false # 动作裁剪
     reset_options:
       include_path: false
       seed_strategy: random
@@ -187,7 +208,7 @@ training:
     gamma: 0.99
     gae_lambda: 0.95
     clip_range: 0.2
-    ent_coef: 0.003
+    ent_coef: 0.004
     vf_coef: 0.5
     max_grad_norm: 0.5
     n_epochs: 10
@@ -205,8 +226,8 @@ training:
 
   evaluation:
     eval_freq: 25000
-    n_eval_episodes: 3
-    max_eval_steps: 1200
+    n_eval_episodes: 10
+    max_eval_steps: 3500
     deterministic: true
     save_best_model: true
     best_model_name: best_model

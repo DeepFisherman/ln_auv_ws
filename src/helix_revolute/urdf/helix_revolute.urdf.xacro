@@ -12,29 +12,38 @@
   <xacro:property name="half_body_length" value="${0.5 * body_length}"/>
   <xacro:property name="half_body_gap" value="${0.5 * body_gap}"/>
   <xacro:property name="thruster_x" value="0.15734"/>
-  <xacro:property name="cob_z" value="0.015"/>
+  <!-- Total robot longitudinal extent for single hydro box -->
+  <xacro:property name="robot_total_length" value="${2.0 * body_length + body_gap}"/>
+  <xacro:property name="cob_z" value="0.020"/>
 
   <!-- Buoyancy/mass target: robot density matches water density -->
   <xacro:property name="fluid_density" value="1028.0"/>
   <xacro:property name="robot_density" value="${fluid_density}"/>
   <xacro:property name="body_volume" value="${pi * body_radius * body_radius * body_length}"/>
-  <xacro:property name="base_mass" value="0.20"/>
-  <xacro:property name="body_mass" value="1.242"/>
+  <!-- Lightweight shell mass for visual/collision links (keep non-zero for Gazebo physics) -->
+  <xacro:property name="shell_mass" value="0.50"/>
+  <!-- Combined body masses + original base mass on single hydro base_link.
+       Subtract 2*(shell_mass - 0.05) = 0.90 to redistribute to front/back shells for joint balance. -->
+  <xacro:property name="combined_body_mass" value="${2.0 * 1.242 + 0.10 - 0.90}"/>
   <xacro:property name="front_back_thruster_mass" value="0.295"/>
   <xacro:property name="vertical_thruster_mass" value="0.005"/>
-  <xacro:property name="total_robot_mass" value="${base_mass + 2.0 * body_mass + 2.0 * front_back_thruster_mass + vertical_thruster_mass}"/>
-  <!-- Split neutral displacement evenly across front/back hydrodynamic links. -->
-  <xacro:property name="buoyancy_trim_scale" value="1.0"/>
-  <xacro:property name="body_buoyancy_volume" value="${(total_robot_mass / (2.0 * fluid_density)) * buoyancy_trim_scale}"/>
+  <xacro:property name="total_robot_mass" value="${combined_body_mass + 2.0 * front_back_thruster_mass + vertical_thruster_mass + 2.0 * shell_mass}"/>
+  <!-- Single buoyancy volume for neutral buoyancy (match total mass) -->
+  <xacro:property name="buoyancy_volume" value="${total_robot_mass / fluid_density}"/>
 
   <!-- Inertia tensors from CAD (given in kg*mm^2), converted to SI kg*m^2 (x1e-6). -->
-  <!-- Front/back base body tensor about COM, aligned with output frame. -->
+  <!-- Combined base body tensor about COM: approximately double single-body values for roll, scale pitch/yaw for longer body -->
   <xacro:property name="body_ixx" value="0.002758593"/>
   <xacro:property name="body_ixy" value="0.000061018"/>
   <xacro:property name="body_ixz" value="-0.000001395"/>
   <xacro:property name="body_iyy" value="0.001990952"/>
   <xacro:property name="body_iyz" value="-0.000006771"/>
   <xacro:property name="body_izz" value="0.002804303"/>
+
+  <!-- Combined inertia for single hydro base: Ixx ~ 2x (roll), Iyy/Izz scaled for longer body -->
+  <xacro:property name="combined_ixx" value="${2.0 * body_ixx}"/>
+  <xacro:property name="combined_iyy" value="${2.0 * body_iyy + (1.0/12.0) * combined_body_mass * robot_total_length * robot_total_length}"/>
+  <xacro:property name="combined_izz" value="${2.0 * body_izz + (1.0/12.0) * combined_body_mass * robot_total_length * robot_total_length}"/>
 
   <!-- Front/back thruster tensor about COM, aligned with output frame. -->
   <xacro:property name="thruster_ixx" value="0.000343975"/>
@@ -50,16 +59,29 @@
   <link name="${ns}/base_link">
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0"/>
-      <mass value="${base_mass}"/>
-      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.002" iyz="0" izz="0.002"/>
+      <mass value="${combined_body_mass}"/>
+      <inertia ixx="${combined_ixx}" ixy="0" ixz="0" iyy="${combined_iyy}" iyz="0" izz="${combined_izz}"/>
     </inertial>
+    <!-- Minimal collision to give Gazebo a physics body for pose tracking.
+         Fits in the gap between front/back cylinders (x ∈ [-0.04, +0.04]) 
+         without overlapping either cylinder (x ∈ [-0.1825,-0.0425] ∪ [+0.0425,+0.1825]). -->
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.08 ${2.0 * body_radius} ${2.0 * body_radius}"/>
+      </geometry>
+    </collision>
   </link>
 
   <link name="${ns}/front_base_link">
     <inertial>
       <origin xyz="${half_body_length} 0 0" rpy="0 0 0"/>
-      <mass value="${body_mass}"/>
-      <inertia ixx="${body_ixx}" ixy="${body_ixy}" ixz="${body_ixz}" iyy="${body_iyy}" iyz="${body_iyz}" izz="${body_izz}"/>
+      <mass value="${shell_mass}"/>
+      <!-- Thin cylindrical shell: I_xx=m*r^2, I_yy=I_zz=0.5*m*r^2 + 1/12*m*L^2 -->
+      <inertia ixx="${shell_mass * body_radius * body_radius}" ixy="0" ixz="0" 
+               iyy="${0.5 * shell_mass * body_radius * body_radius + (1.0/12.0) * shell_mass * body_length * body_length}" 
+               iyz="0" 
+               izz="${0.5 * shell_mass * body_radius * body_radius + (1.0/12.0) * shell_mass * body_length * body_length}"/>
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -89,8 +111,12 @@
   <link name="${ns}/back_base_link">
     <inertial>
       <origin xyz="${-half_body_length} 0 0" rpy="0 0 0"/>
-      <mass value="${body_mass}"/>
-      <inertia ixx="${body_ixx}" ixy="${body_ixy}" ixz="${body_ixz}" iyy="${body_iyy}" iyz="${body_iyz}" izz="${body_izz}"/>
+      <mass value="${shell_mass}"/>
+      <!-- Thin cylindrical shell: I_xx=m*r^2, I_yy=I_zz=0.5*m*r^2 + 1/12*m*L^2 -->
+      <inertia ixx="${shell_mass * body_radius * body_radius}" ixy="0" ixz="0" 
+               iyy="${0.5 * shell_mass * body_radius * body_radius + (1.0/12.0) * shell_mass * body_length * body_length}" 
+               iyz="0" 
+               izz="${0.5 * shell_mass * body_radius * body_radius + (1.0/12.0) * shell_mass * body_length * body_length}"/>
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -113,7 +139,7 @@
     <child link="${ns}/back_base_link"/>
     <axis xyz="0 0 1"/>
     <limit lower="${-pi / 4.0}" upper="${pi / 4.0}" effort="12.0" velocity="1.2"/>
-    <dynamics damping="3.2" friction="0.9"/>
+    <dynamics damping="2.8" friction="0.9"/>
   </joint>
 
   <link name="${ns}/front_thruster_link">
@@ -206,7 +232,9 @@
     <selfCollide>false</selfCollide>
   </gazebo>
 
-  <!-- Mid-yaw joint control plugin (position + optional velocity command) -->
+  <!-- Mid-yaw joint control plugin: transparent position relay.
+       Bridge handles all bend tracking via its own PD; this plugin provides
+       only rate limiting, torque bounds, and soft-limit safety. -->
   <gazebo>
     <plugin name="${ns}_mid_yaw_joint_control" filename="libhelix_mid_yaw_joint_control.so">
       <ros>
@@ -218,21 +246,21 @@
       <joint_state_topic>joint_states</joint_state_topic>
       <joint_state_name>${ns}/mid_yaw_joint</joint_state_name>
       <max_abs_position>${pi / 4.0}</max_abs_position>
-      <max_torque>3.0</max_torque>
-      <kp>8.0</kp>
-      <kd>3.0</kd>
-      <velocity_kp>0.25</velocity_kp>
-      <passive_damping>2.8</passive_damping>
+      <max_torque>10.0</max_torque>
+      <kp>36.0</kp>
+      <kd>1.5</kd>
+      <velocity_kp>0.0</velocity_kp>
+      <passive_damping>0.5</passive_damping>
       <command_timeout_sec>0.6</command_timeout_sec>
-      <max_abs_velocity_cmd>0.3</max_abs_velocity_cmd>
-      <max_command_rate>0.45</max_command_rate>
-      <position_deadband>0.005</position_deadband>
-      <soft_limit_margin>0.25</soft_limit_margin>
-      <max_torque_rate>4.0</max_torque_rate>
-      <static_breakaway_torque>0.8</static_breakaway_torque>
-      <enable_reversal_guard>true</enable_reversal_guard>
-      <reversal_guard_angle>0.20</reversal_guard_angle>
-      <reversal_hold_sec>0.6</reversal_hold_sec>
+      <max_abs_velocity_cmd>0.5</max_abs_velocity_cmd>
+      <max_command_rate>2.50</max_command_rate>
+      <position_deadband>0.002</position_deadband>
+      <soft_limit_margin>0.15</soft_limit_margin>
+      <max_torque_rate>12.0</max_torque_rate>
+      <static_breakaway_torque>1.2</static_breakaway_torque>
+      <enable_reversal_guard>false</enable_reversal_guard>
+      <reversal_guard_angle>0.15</reversal_guard_angle>
+      <reversal_hold_sec>0.4</reversal_hold_sec>
       <publish_rate_hz>50.0</publish_rate_hz>
     </plugin>
   </gazebo>
@@ -251,71 +279,61 @@
     </plugin>
   </gazebo>
 
-  <!-- Two-link underwater hydrodynamics -->
+  <!-- Redundant odometry publisher as fallback for bridge pose source -->
+  <gazebo>
+    <plugin name="${ns}_odom" filename="libgazebo_ros_p3d.so">
+      <ros>
+        <namespace>/${ns}</namespace>
+      </ros>
+      <body_name>${ns}/front_base_link</body_name>
+      <topic_name>odom</topic_name>
+      <frame_name>world</frame_name>
+      <gaussian_noise>0.0</gaussian_noise>
+      <update_rate>50.0</update_rate>
+    </plugin>
+  </gazebo>
+
+  <!-- Single-link underwater hydrodynamics (merged both cylinders into one module) -->
   <gazebo>
     <plugin name="${ns}_underwater_object" filename="libuuv_underwater_object_ros_plugin.so">
       <fluid_density>${fluid_density}</fluid_density>
       <flow_velocity_topic>hydrodynamics/current_velocity</flow_velocity_topic>
       <debug>0</debug>
 
-      <link name="${ns}/front_base_link">
+      <link name="${ns}/base_link">
         <neutrally_buoyant>0</neutrally_buoyant>
-        <volume>${body_buoyancy_volume}</volume>
+        <!-- Volume to displace total robot mass at fluid density (neutral buoyancy) -->
+        <volume>${buoyancy_volume}</volume>
+        <!-- Box encompassing both cylinders + gap: length=0.365, width=0.12, height=0.12 -->
         <box>
           <width>${2.0 * body_radius}</width>
-          <length>${body_length}</length>
+          <length>${robot_total_length}</length>
           <height>${2.0 * body_radius}</height>
         </box>
-        <center_of_buoyancy>${half_body_length} 0 ${cob_z}</center_of_buoyancy>
+        <!-- CoB placed slightly above CoG(0,0,0) for passive horizontal stability -->
+        <center_of_buoyancy>0 0 ${cob_z}</center_of_buoyancy>
         <hydrodynamic_model>
           <type>fossen</type>
+          <!-- Added mass: diagonal terms estimated from prolate spheroid approximation.
+               Surge: ~0.1*m, Sway/Heave: ~1.0*m each, Roll: negligible, Pitch/Yaw: ~1/12*m*L^2 -->
           <added_mass>
-            0.00 0 0 0 0 0
-            0 0.00 0 0 0 0
-            0 0 0.00 0 0 0
-            0 0 0 0.00 0 0
-            0 0 0 0 0.00 0
-            0 0 0 0 0 0.00
+            ${0.1 * combined_body_mass} 0 0 0 0 0
+            0 ${1.0 * combined_body_mass} 0 0 0 0
+            0 0 ${1.0 * combined_body_mass} 0 0 0
+            0 0 0 0.001 0 0
+            0 0 0 0 ${(1.0/12.0) * combined_body_mass * robot_total_length * robot_total_length} 0
+            0 0 0 0 0 ${(1.0/12.0) * combined_body_mass * robot_total_length * robot_total_length}
           </added_mass>
+          <!-- Linear damping: skin friction ~ surface area. Surge doubled, lateral doubled, rotational scaled for longer body -->
           <linear_damping>
-            -0.8 -2.5 -2.5 -0.03 -0.15 -0.15
+            -1.6 -5.0 -5.0 -0.06 -0.30 -0.30
           </linear_damping>
           <linear_damping_forward_speed>
-            -0.08 0 0 0 0 0
+            -0.16 0 0 0 0 0
           </linear_damping_forward_speed>
+          <!-- Quadratic damping: pressure drag ~ cross-section area. Roughly 2x per-cylinder values -->
           <quadratic_damping>
-            -1.5 -6.0 -6.0 -0.06 -0.25 -0.25
-          </quadratic_damping>
-        </hydrodynamic_model>
-      </link>
-
-      <link name="${ns}/back_base_link">
-        <neutrally_buoyant>0</neutrally_buoyant>
-        <volume>${body_buoyancy_volume}</volume>
-        <box>
-          <width>${2.0 * body_radius}</width>
-          <length>${body_length}</length>
-          <height>${2.0 * body_radius}</height>
-        </box>
-        <center_of_buoyancy>${-half_body_length} 0 ${cob_z}</center_of_buoyancy>
-        <hydrodynamic_model>
-          <type>fossen</type>
-          <added_mass>
-            0.00 0 0 0 0 0
-            0 0.00 0 0 0 0
-            0 0 0.00 0 0 0
-            0 0 0 0.00 0 0
-            0 0 0 0 0.00 0
-            0 0 0 0 0 0.00
-          </added_mass>
-          <linear_damping>
-            -0.8 -2.5 -2.5 -0.03 -0.15 -0.15
-          </linear_damping>
-          <linear_damping_forward_speed>
-            -0.08 0 0 0 0 0
-          </linear_damping_forward_speed>
-          <quadratic_damping>
-            -1.5 -6.0 -6.0 -0.06 -0.25 -0.25
+            -3.0 -12.0 -12.0 -0.12 -0.50 -0.50
           </quadratic_damping>
         </hydrodynamic_model>
       </link>

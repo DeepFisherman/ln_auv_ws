@@ -20,6 +20,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, Float64
 from std_srvs.srv import Empty
 from uuv_gazebo_ros_plugins_msgs.msg import FloatStamped
+from uuv_gazebo_ros_plugins_msgs.srv import SetFloat
 from tf2_ros import TransformBroadcaster
 
 from .path_generator import WaypointPathGenerator
@@ -79,6 +80,29 @@ def huber_loss(value: float, delta: float) -> float:
     return d * (a - 0.5 * d)
 
 
+HYDRO_ENV_PARAMS: Tuple[Tuple[str, str], ...] = (
+    ('fluid_density', 'set_fluid_density'),
+    ('added_mass_scaling', 'set_added_mass_scaling'),
+    ('damping_scaling', 'set_damping_scaling'),
+    ('added_mass_offset', 'set_added_mass_offset'),
+    ('linear_damping_offset', 'set_linear_damping_offset'),
+    ('linear_forward_speed_damping_offset', 'set_linear_forward_speed_damping_offset'),
+    ('nonlinear_damping_offset', 'set_nonlinear_damping_offset'),
+)
+
+
+def interpolate_profile(
+    start: Dict[str, float],
+    target: Dict[str, float],
+    alpha: float,
+) -> Dict[str, float]:
+    a = clamp(float(alpha), 0.0, 1.0)
+    return {
+        key: float(start[key]) + (float(target[key]) - float(start[key])) * a
+        for key, _ in HYDRO_ENV_PARAMS
+    }
+
+
 class _BridgeTCPServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -104,7 +128,14 @@ class _BridgeRequestHandler(socketserver.StreamRequestHandler):
                 self.wfile.flush()
                 continue
 
-            response = node.handle_tcp_request(request)
+            try:
+                response = node.handle_tcp_request(request)
+            except Exception as exc:
+                node.get_logger().error(f'TCP handler exception for cmd={request.get("cmd","?")}: {type(exc).__name__}: {exc}')
+                import traceback
+                node.get_logger().error(traceback.format_exc())
+                response = {'ok': False, 'error': f'internal error: {type(exc).__name__}: {exc}'}
+
             self.wfile.write((json.dumps(response) + '\n').encode('utf-8'))
             self.wfile.flush()
 
@@ -143,10 +174,6 @@ class RtBridgeServer(Node):
         self.declare_parameter('action_rate_limit_surge', 3.0)
         self.declare_parameter('action_rate_limit_bend', 3.0)
         self.declare_parameter('action_rate_limit_depth', 3.0)
-        self.declare_parameter('surge_turn_reduction_gain', 1.8)
-        self.declare_parameter('surge_turn_min_scale', 0.45)
-        self.declare_parameter('bend_ff_gain', 1.4)
-        self.declare_parameter('bend_ff_limit', 0.35)
 
         # Surge inner loop
         self.declare_parameter('surge_kp', 35.0)
@@ -164,30 +191,33 @@ class RtBridgeServer(Node):
         self.declare_parameter('bend_effort_to_angle_gain', 0.012)
         self.declare_parameter('bend_angle_limit', 0.78539816339)
         self.declare_parameter('bend_rate_limit', 0.8)
-        self.declare_parameter('w_p', 10.0)
-        self.declare_parameter('progress_corridor_lat', 2.0)
-        self.declare_parameter('progress_corridor_depth', 1.5)
-        self.declare_parameter('w_progress_offtrack', 0.5)
-        self.declare_parameter('progress_outside_gate_min', 0.15)
-        self.declare_parameter('w_track', 4.0)
-        self.declare_parameter('w_track_abs', 0.15)
-        self.declare_parameter('track_huber_delta', 0.5)
-        self.declare_parameter('track_depth_alpha', 1.0)
+        self.declare_parameter('bend_acc_limit', 8.0)
+        self.declare_parameter('w_p', 2.0)
+        self.declare_parameter('progress_corridor_lat', 0.7)
+        self.declare_parameter('progress_corridor_depth', 0.5)
+        self.declare_parameter('w_progress_offtrack', 2.5)
+        self.declare_parameter('progress_outside_gate_min', 0.00)
+        self.declare_parameter('w_track', 10.0)
+        self.declare_parameter('w_track_abs', 1.50)
+        self.declare_parameter('track_improve_clip', 0.04)
+        self.declare_parameter('w_near', 0.04)
+        self.declare_parameter('near_track_threshold', 0.05)
+        self.declare_parameter('track_huber_delta', 0.20)
+        self.declare_parameter('track_depth_alpha', 1.20)
         self.declare_parameter('scale_track', 25.0)
-        self.declare_parameter('w_head', 2.0)
-        self.declare_parameter('w_la', 3.0)
-        self.declare_parameter('w_heading_improve', 1.0)
-        self.declare_parameter('w_depth', 1.0)
-        self.declare_parameter('w_turn_align', 0.3)
-        self.declare_parameter('turn_align_scale', 0.2)
-        self.declare_parameter('w_yaw_rate', 0.3)
-        self.declare_parameter('yaw_rate_penalty_deadband', 0.6)
-        self.declare_parameter('w_speed_track', 0.15)
-        self.declare_parameter('w_energy', 0.02)
-        self.declare_parameter('w_smooth', 0.2)
+        self.declare_parameter('w_head_abs', 1.50)
+        self.declare_parameter('w_head', 0.50)
+        self.declare_parameter('head_improve_clip', 0.04)
+        self.declare_parameter('w_course_abs', 2.0)
+        self.declare_parameter('w_sideslip', 1.0)
+        self.declare_parameter('course_min_speed', 0.05)
+        self.declare_parameter('sideslip_deadband', 0.10)
+        self.declare_parameter('w_energy', 0.0)
+        self.declare_parameter('w_smooth', 0.0)
+        self.declare_parameter('w_depth_smooth', 0.0)
         self.declare_parameter('w_stall', 1.0)
-        self.declare_parameter('w_back', 1.0)
-        self.declare_parameter('bend_acc_limit', 5.0)
+        self.declare_parameter('stall_min_episode_steps_to_check', 20)
+        self.declare_parameter('stall_consecutive_steps_to_fail', 6)
 
         # Depth inner loop
         self.declare_parameter('depth_kp', 70.0)
@@ -200,7 +230,7 @@ class RtBridgeServer(Node):
         self.declare_parameter('depth_ref_filter_tau', 0.25)
         self.declare_parameter('progress_scale', 1.0)
         self.declare_parameter('w_fail', 1.0)
-        self.declare_parameter('r_goal', 20.0)
+        self.declare_parameter('r_goal', 100.0)
         self.declare_parameter('r_fail', -40.0)
         self.declare_parameter('r_waypoint', 0.0)
         self.declare_parameter('curriculum_enable_path_points', False)
@@ -220,8 +250,8 @@ class RtBridgeServer(Node):
         self.declare_parameter('eps_b', 0.02)
 
         # Termination
-        self.declare_parameter('max_lateral_error', 4.0)
-        self.declare_parameter('max_depth_error', 4.0)
+        self.declare_parameter('max_lateral_error', 3.5)
+        self.declare_parameter('max_depth_error', 2.5)
         self.declare_parameter('workspace_x_min', -250.0)
         self.declare_parameter('workspace_x_max', 250.0)
         self.declare_parameter('workspace_y_min', -250.0)
@@ -250,6 +280,29 @@ class RtBridgeServer(Node):
         self.declare_parameter('dr_apply_delay', False)  # not applied yet
         self.declare_parameter('dr_apply_init_yaw_bias', False)  # not applied yet
         self.declare_parameter('dr_apply_init_depth_bias', False)  # not applied yet
+
+        # Runtime hydrodynamic environment switching
+        self.declare_parameter('hydro_env_enable', True)
+        self.declare_parameter('hydro_env_enter_x', 30.0)
+        self.declare_parameter('hydro_env_exit_x', 25.0)
+        self.declare_parameter('hydro_env_transition_duration_sec', 5.0)
+        self.declare_parameter('hydro_env_update_rate_hz', 10.0)
+        self.declare_parameter('hydro_env_service_prefix', '')
+        self.declare_parameter('hydro_env_min_delta', 1e-6)
+        self.declare_parameter('hydro_env_water.fluid_density', 1028.0)
+        self.declare_parameter('hydro_env_water.added_mass_scaling', 1.0)
+        self.declare_parameter('hydro_env_water.damping_scaling', 1.0)
+        self.declare_parameter('hydro_env_water.added_mass_offset', 0.0)
+        self.declare_parameter('hydro_env_water.linear_damping_offset', 0.0)
+        self.declare_parameter('hydro_env_water.linear_forward_speed_damping_offset', 0.0)
+        self.declare_parameter('hydro_env_water.nonlinear_damping_offset', 0.0)
+        self.declare_parameter('hydro_env_glycerol.fluid_density', 1028.0)
+        self.declare_parameter('hydro_env_glycerol.added_mass_scaling', 1.0)
+        self.declare_parameter('hydro_env_glycerol.damping_scaling', 1.0)
+        self.declare_parameter('hydro_env_glycerol.added_mass_offset', 0.0)
+        self.declare_parameter('hydro_env_glycerol.linear_damping_offset', 0.0)
+        self.declare_parameter('hydro_env_glycerol.linear_forward_speed_damping_offset', 0.0)
+        self.declare_parameter('hydro_env_glycerol.nonlinear_damping_offset', 0.0)
 
         # Path generation
         self.declare_parameter('path_type', 'spline10')
@@ -322,10 +375,6 @@ class RtBridgeServer(Node):
             max(0.1, float(self.get_parameter('action_rate_limit_bend').value)),
             max(0.1, float(self.get_parameter('action_rate_limit_depth').value)),
         )
-        self.surge_turn_reduction_gain = max(0.0, float(self.get_parameter('surge_turn_reduction_gain').value))
-        self.surge_turn_min_scale = clamp(float(self.get_parameter('surge_turn_min_scale').value), 0.05, 1.0)
-        self.bend_ff_gain = float(self.get_parameter('bend_ff_gain').value)
-        self.bend_ff_limit = abs(float(self.get_parameter('bend_ff_limit').value))
 
         self.surge_kp = float(self.get_parameter('surge_kp').value)
         self.surge_ki = float(self.get_parameter('surge_ki').value)
@@ -359,22 +408,25 @@ class RtBridgeServer(Node):
         self.progress_outside_gate_min = clamp(float(self.get_parameter('progress_outside_gate_min').value), 0.0, 1.0)
         self.w_track = float(self.get_parameter('w_track').value)
         self.w_track_abs = max(0.0, float(self.get_parameter('w_track_abs').value))
+        self.track_improve_clip = max(1e-6, float(self.get_parameter('track_improve_clip').value))
+        self.w_near = max(0.0, float(self.get_parameter('w_near').value))
+        self.near_track_threshold = max(0.0, float(self.get_parameter('near_track_threshold').value))
         self.track_huber_delta = max(1e-6, float(self.get_parameter('track_huber_delta').value))
         self.track_depth_alpha = max(0.0, float(self.get_parameter('track_depth_alpha').value))
         self.scale_track = max(1e-6, float(self.get_parameter('scale_track').value))
-        self.w_head = float(self.get_parameter('w_head').value)
-        self.w_la = float(self.get_parameter('w_la').value)
-        self.w_heading_improve = float(self.get_parameter('w_heading_improve').value)
-        self.w_depth = float(self.get_parameter('w_depth').value)
-        self.w_turn_align = float(self.get_parameter('w_turn_align').value)
-        self.turn_align_scale = max(1e-4, float(self.get_parameter('turn_align_scale').value))
-        self.w_yaw_rate = float(self.get_parameter('w_yaw_rate').value)
-        self.yaw_rate_penalty_deadband = max(1e-4, float(self.get_parameter('yaw_rate_penalty_deadband').value))
-        self.w_speed_track = max(0.0, float(self.get_parameter('w_speed_track').value))
+        self.w_head_abs = max(0.0, float(self.get_parameter('w_head_abs').value))
+        self.w_head = max(0.0, float(self.get_parameter('w_head').value))
+        self.head_improve_clip = max(1e-6, float(self.get_parameter('head_improve_clip').value))
+        self.w_course_abs = max(0.0, float(self.get_parameter('w_course_abs').value))
+        self.w_sideslip = max(0.0, float(self.get_parameter('w_sideslip').value))
+        self.course_min_speed = max(0.0, float(self.get_parameter('course_min_speed').value))
+        self.sideslip_deadband = max(0.0, float(self.get_parameter('sideslip_deadband').value))
         self.w_energy = float(self.get_parameter('w_energy').value)
         self.w_smooth = float(self.get_parameter('w_smooth').value)
+        self.w_depth_smooth = max(0.0, float(self.get_parameter('w_depth_smooth').value))
         self.w_stall = float(self.get_parameter('w_stall').value)
-        self.w_back = float(self.get_parameter('w_back').value)
+        self.stall_min_episode_steps_to_check = max(0, int(self.get_parameter('stall_min_episode_steps_to_check').value))
+        self.stall_consecutive_steps_to_fail = max(1, int(self.get_parameter('stall_consecutive_steps_to_fail').value))
         self.w_fail = float(self.get_parameter('w_fail').value)
         self.r_goal = float(self.get_parameter('r_goal').value)
         self.r_fail = float(self.get_parameter('r_fail').value)
@@ -431,6 +483,32 @@ class RtBridgeServer(Node):
         self.dr_apply_delay = bool(self.get_parameter('dr_apply_delay').value)
         self.dr_apply_init_yaw_bias = bool(self.get_parameter('dr_apply_init_yaw_bias').value)
         self.dr_apply_init_depth_bias = bool(self.get_parameter('dr_apply_init_depth_bias').value)
+
+        self.hydro_env_enable = bool(self.get_parameter('hydro_env_enable').value)
+        self.hydro_env_enter_x = float(self.get_parameter('hydro_env_enter_x').value)
+        self.hydro_env_exit_x = float(self.get_parameter('hydro_env_exit_x').value)
+        if self.hydro_env_exit_x >= self.hydro_env_enter_x:
+            self.get_logger().warning(
+                'hydro_env_exit_x must be smaller than hydro_env_enter_x; using enter_x - 5.0'
+            )
+            self.hydro_env_exit_x = self.hydro_env_enter_x - 5.0
+        self.hydro_env_transition_duration_sec = max(
+            0.0,
+            float(self.get_parameter('hydro_env_transition_duration_sec').value),
+        )
+        hydro_env_update_rate_hz = float(self.get_parameter('hydro_env_update_rate_hz').value)
+        self.hydro_env_update_period_sec = 0.0 if hydro_env_update_rate_hz <= 0.0 else 1.0 / max(1e-3, hydro_env_update_rate_hz)
+        self.hydro_env_min_delta = max(0.0, float(self.get_parameter('hydro_env_min_delta').value))
+        self.hydro_env_service_prefix = str(self.get_parameter('hydro_env_service_prefix').value).strip()
+        if not self.hydro_env_service_prefix:
+            self.hydro_env_service_prefix = f'/{self.namespace}'
+        if not self.hydro_env_service_prefix.startswith('/'):
+            self.hydro_env_service_prefix = '/' + self.hydro_env_service_prefix
+        self.hydro_env_service_prefix = self.hydro_env_service_prefix.rstrip('/')
+        self.hydro_env_profiles = {
+            'water': self._read_hydro_env_profile('hydro_env_water'),
+            'glycerol': self._read_hydro_env_profile('hydro_env_glycerol'),
+        }
 
         path_seed = int(self.get_parameter('path_seed').value)
         self.path_seed_base: Optional[int] = None if path_seed < 0 else int(path_seed)
@@ -530,9 +608,14 @@ class RtBridgeServer(Node):
         self.reset_world_cli = self.create_client(Empty, '/gazebo/reset_world')
         self.reset_sim_cli = self.create_client(Empty, '/gazebo/reset_simulation')
         self.set_entity_cli = self.create_client(SetEntityState, '/gazebo/set_entity_state')
+        self.hydro_env_clients = {
+            key: self.create_client(SetFloat, f'{self.hydro_env_service_prefix}/{service_name}')
+            for key, service_name in HYDRO_ENV_PARAMS
+        }
 
         self._state_lock = threading.Lock()
         self._episode_lock = threading.Lock()
+        self._hydro_env_lock = threading.Lock()
 
         self._latest_pose: Optional[Odometry] = None
         self._latest_pose_source = ''
@@ -577,19 +660,174 @@ class RtBridgeServer(Node):
         self._curriculum_stage = 'fixed'
         self._curriculum_points_active = int(self.path.num_points)
         self._unstable_consecutive_count = 0
+        self._stall_consecutive_count = 0
         self._last_control_cmd = [0.0, 0.0, 0.0]
         self._inc_cursor = 0
         self._rng = random.Random(self.path_seed_base)
         self._sys_rng = random.SystemRandom()
 
+        self._hydro_env_current_name = 'water'
+        self._hydro_env_target_name = 'water'
+        self._hydro_env_current_profile = dict(self.hydro_env_profiles['water'])
+        self._hydro_env_transition_start_profile = dict(self.hydro_env_profiles['water'])
+        self._hydro_env_transition_target_profile = dict(self.hydro_env_profiles['water'])
+        self._hydro_env_transition_start_time = time.time()
+        self._hydro_env_transition_active = False
+        self._hydro_env_last_sent: Dict[str, Optional[float]] = {key: None for key, _ in HYDRO_ENV_PARAMS}
+        self._hydro_env_last_service_warning_time = 0.0
+
         self._path_pub_timer = None
         if self.path_publish_period_sec > 0.0:
             self._path_pub_timer = self.create_timer(self.path_publish_period_sec, self._on_path_publish_timer)
+        self._hydro_env_timer = None
+        if self.hydro_env_enable and self.hydro_env_update_period_sec > 0.0:
+            self._hydro_env_timer = self.create_timer(self.hydro_env_update_period_sec, self._on_hydro_env_timer)
+            self._force_hydro_env_profile('water', reason='startup')
         self._last_tf_pub_time = 0.0
 
         self._tcp_server: Optional[_BridgeTCPServer] = None
         self._tcp_thread: Optional[threading.Thread] = None
         self._start_tcp_server()
+
+    # ----------------------------- Hydrodynamic environment -----------------------------
+    def _read_hydro_env_profile(self, prefix: str) -> Dict[str, float]:
+        return {
+            key: float(self.get_parameter(f'{prefix}.{key}').value)
+            for key, _ in HYDRO_ENV_PARAMS
+        }
+
+    def _set_hydro_env_target(self, target_name: str, reason: str) -> None:
+        if target_name not in self.hydro_env_profiles:
+            self.get_logger().warning(f'unknown hydro environment target: {target_name}')
+            return
+
+        now = time.time()
+        with self._hydro_env_lock:
+            if target_name == self._hydro_env_target_name and self._hydro_env_transition_active:
+                return
+            if target_name == self._hydro_env_current_name and not self._hydro_env_transition_active:
+                return
+
+            self._hydro_env_target_name = target_name
+            self._hydro_env_transition_start_profile = dict(self._hydro_env_current_profile)
+            self._hydro_env_transition_target_profile = dict(self.hydro_env_profiles[target_name])
+            self._hydro_env_transition_start_time = now
+            self._hydro_env_transition_active = self.hydro_env_transition_duration_sec > 0.0
+
+            if not self._hydro_env_transition_active:
+                self._hydro_env_current_name = target_name
+                self._hydro_env_current_profile = dict(self._hydro_env_transition_target_profile)
+
+        self.get_logger().info(
+            'hydro env transition target=%s reason=%s duration=%.2fs'
+            % (target_name, reason, self.hydro_env_transition_duration_sec)
+        )
+
+    def _force_hydro_env_profile(self, target_name: str, reason: str) -> None:
+        if target_name not in self.hydro_env_profiles:
+            self.get_logger().warning(f'unknown hydro environment target: {target_name}')
+            return
+
+        with self._hydro_env_lock:
+            self._hydro_env_current_name = target_name
+            self._hydro_env_target_name = target_name
+            self._hydro_env_current_profile = dict(self.hydro_env_profiles[target_name])
+            self._hydro_env_transition_start_profile = dict(self._hydro_env_current_profile)
+            self._hydro_env_transition_target_profile = dict(self._hydro_env_current_profile)
+            self._hydro_env_transition_start_time = time.time()
+            self._hydro_env_transition_active = False
+
+        self.get_logger().info(f'hydro env forced to {target_name} reason={reason}')
+        self._publish_hydro_env_profile(dict(self.hydro_env_profiles[target_name]), force=True)
+
+    def _update_hydro_env_target_from_x(self, x: float) -> None:
+        if not self.hydro_env_enable:
+            return
+
+        with self._hydro_env_lock:
+            target_name = self._hydro_env_target_name
+
+        if target_name == 'water' and x > self.hydro_env_enter_x:
+            self._set_hydro_env_target('glycerol', reason=f'x={x:.3f}>enter_x={self.hydro_env_enter_x:.3f}')
+        elif target_name == 'glycerol' and x < self.hydro_env_exit_x:
+            self._set_hydro_env_target('water', reason=f'x={x:.3f}<exit_x={self.hydro_env_exit_x:.3f}')
+
+    def _on_hydro_env_timer(self) -> None:
+        if not self.hydro_env_enable:
+            return
+
+        now = time.time()
+        with self._hydro_env_lock:
+            if self._hydro_env_transition_active:
+                if self.hydro_env_transition_duration_sec <= 0.0:
+                    alpha = 1.0
+                else:
+                    alpha = (now - self._hydro_env_transition_start_time) / self.hydro_env_transition_duration_sec
+                if alpha >= 1.0:
+                    profile = dict(self._hydro_env_transition_target_profile)
+                    self._hydro_env_current_profile = dict(profile)
+                    self._hydro_env_current_name = self._hydro_env_target_name
+                    self._hydro_env_transition_active = False
+                    self.get_logger().info(f'hydro env transition complete: {self._hydro_env_current_name}')
+                else:
+                    profile = interpolate_profile(
+                        self._hydro_env_transition_start_profile,
+                        self._hydro_env_transition_target_profile,
+                        alpha,
+                    )
+                    self._hydro_env_current_profile = dict(profile)
+            else:
+                profile = dict(self._hydro_env_current_profile)
+
+        self._publish_hydro_env_profile(profile, force=False)
+
+    def _publish_hydro_env_profile(self, profile: Dict[str, float], force: bool = False) -> None:
+        missing_services: List[str] = []
+
+        for key, service_name in HYDRO_ENV_PARAMS:
+            value = float(profile[key])
+            last_value = self._hydro_env_last_sent.get(key)
+            if not force and last_value is not None and abs(value - float(last_value)) < self.hydro_env_min_delta:
+                continue
+
+            client = self.hydro_env_clients[key]
+            if not client.service_is_ready():
+                missing_services.append(client.srv_name)
+                continue
+
+            req = SetFloat.Request()
+            req.data = value
+            future = client.call_async(req)
+            future.add_done_callback(
+                lambda fut, param_key=key, param_value=value, srv_name=client.srv_name: self._on_hydro_env_set_done(
+                    fut,
+                    param_key,
+                    param_value,
+                    srv_name,
+                )
+            )
+            self._hydro_env_last_sent[key] = value
+
+        if missing_services:
+            now = time.time()
+            if now - self._hydro_env_last_service_warning_time > 5.0:
+                self._hydro_env_last_service_warning_time = now
+                preview = ', '.join(missing_services[:3])
+                suffix = '' if len(missing_services) <= 3 else f', ... ({len(missing_services)} total)'
+                self.get_logger().warning(f'hydro env services not ready: {preview}{suffix}')
+
+    def _on_hydro_env_set_done(self, future: Any, param_key: str, param_value: float, srv_name: str) -> None:
+        try:
+            result = future.result()
+        except Exception as exc:
+            self.get_logger().warning(f'hydro env service failed {srv_name}: {type(exc).__name__}: {exc}')
+            self._hydro_env_last_sent[param_key] = None
+            return
+
+        if result is None or not result.success:
+            message = '' if result is None else result.message
+            self.get_logger().warning(f'hydro env service rejected {srv_name}={param_value:.6g}: {message}')
+            self._hydro_env_last_sent[param_key] = None
 
     # ----------------------------- TCP bridge -----------------------------
     def _start_tcp_server(self) -> None:
@@ -711,6 +949,12 @@ class RtBridgeServer(Node):
         return pose
 
     def _resolve_curriculum_path_points(self, request: Dict[str, Any]) -> Tuple[int, str, int]:
+        curriculum_override = request.get('curriculum_enable_path_points', None)
+        if isinstance(curriculum_override, bool):
+            curriculum_enabled = curriculum_override
+        else:
+            curriculum_enabled = self.curriculum_enable_path_points
+
         requested_train_step = request.get('train_step', request.get('global_step', self._last_train_step))
         train_step = self._last_train_step
         try:
@@ -718,7 +962,7 @@ class RtBridgeServer(Node):
         except Exception:
             train_step = self._last_train_step
 
-        if not self.curriculum_enable_path_points:
+        if not curriculum_enabled:
             return int(self.path_num_points_default), 'fixed', int(train_step)
 
         if train_step < self.curriculum_step_stage1_end:
@@ -849,6 +1093,7 @@ class RtBridgeServer(Node):
             self._latest_pose_source = source
 
         self._publish_base_tf(msg)
+        self._update_hydro_env_target_from_x(float(msg.pose.pose.position.x))
 
         if not self._path_initialized:
             p = msg.pose.pose.position
@@ -1063,6 +1308,19 @@ class RtBridgeServer(Node):
 
         return float(dpsi / max(1e-6, ds))
 
+    def _motion_alignment(self, state: Dict[str, float], tracking: Dict[str, Any]) -> Dict[str, float]:
+        u = float(state.get('u', 0.0))
+        v = float(state.get('v', 0.0))
+        horizontal_speed = math.sqrt(u * u + v * v)
+        beta = math.atan2(v, max(abs(u), 1e-6))
+        heading_err = float(tracking.get('psi_look', 0.0))
+        course_err = wrap_to_pi(heading_err - beta)
+        return {
+            'horizontal_speed': float(horizontal_speed),
+            'sideslip_beta': float(beta),
+            'course_err': float(course_err),
+        }
+
     # ----------------------------- Control -----------------------------
     def _rate_limit(self, value: float, prev: float, rate_limit: float, dt: float) -> float:
         max_step = max(0.0, rate_limit) * dt
@@ -1092,17 +1350,10 @@ class RtBridgeServer(Node):
         # Action mapping
         a_surge, a_bend, a_depth = action_outer
         surge_action = self.surge_action_sign * float(a_surge)
-        kappa_look = float(tracking.get('kappa_look', 0.0))
 
-        turn_speed_scale = clamp(
-            1.0 - self.surge_turn_reduction_gain * abs(kappa_look),
-            self.surge_turn_min_scale,
-            1.0,
-        )
-        self._u_ref = (self.u0 + surge_action * self.delta_u_max) * turn_speed_scale
+        self._u_ref = self.u0 + surge_action * self.delta_u_max
 
-        delta_ff = clamp(self.bend_ff_gain * kappa_look, -self.bend_ff_limit, self.bend_ff_limit)
-        self._delta_ref = clamp(a_bend * self.delta_max_rad + delta_ff, -self.delta_max_rad, self.delta_max_rad)
+        self._delta_ref = clamp(a_bend * self.delta_max_rad, -self.delta_max_rad, self.delta_max_rad)
 
         z_ref_cmd = float(tracking['z_path']) + a_depth * self.delta_z_max
         alpha_z = dt / (self.depth_ref_filter_tau + dt)
@@ -1120,23 +1371,14 @@ class RtBridgeServer(Node):
         self._surge_cmd_prev = surge_cmd
         self._u_prev = state['u']
 
-        # Bend PD + rate/acc constraints
+        # Bend: pass-through to URDF plugin position mode.
+        # URDF plugin handles its own PD, rate limiting, and torque bounds.
+        self._bend_cmd = clamp(self._delta_ref, -self.bend_angle_limit, self.bend_angle_limit)
+
+        # Diagnostics (computed but not used for control in simplified path)
         delta_err = self._delta_ref - state['delta']
-        bend_effort = self.bend_kp * delta_err + self.bend_kd * (0.0 - state['delta_dot'])
+        bend_effort = self.bend_kp * delta_err  # approximate effort for monitoring
         bend_effort = clamp(bend_effort, -self.bend_effort_limit, self.bend_effort_limit)
-
-        bend_target = self._bend_cmd + self.bend_effort_to_angle_gain * bend_effort * dt
-        bend_target = clamp(bend_target, -self.bend_angle_limit, self.bend_angle_limit)
-
-        bend_rate_des = clamp((bend_target - self._bend_cmd) / max(1e-3, dt), -self.bend_rate_limit, self.bend_rate_limit)
-        bend_rate_delta = clamp(
-            bend_rate_des - self._bend_rate_cmd,
-            -self.bend_acc_limit * dt,
-            self.bend_acc_limit * dt,
-        )
-        self._bend_rate_cmd += bend_rate_delta
-        self._bend_cmd += self._bend_rate_cmd * dt
-        self._bend_cmd = clamp(self._bend_cmd, -self.bend_angle_limit, self.bend_angle_limit)
 
         # Depth PID
         z_err = self._z_ref - state['z']
@@ -1162,14 +1404,17 @@ class RtBridgeServer(Node):
             'u_ref': self._u_ref,
             'delta_ref': self._delta_ref,
             'z_ref': self._z_ref,
-            'kappa_look': kappa_look,
-            'turn_speed_scale': turn_speed_scale,
-            'delta_ff': delta_ff,
+            'a_bend': a_bend,
             'surge_cmd': surge_cmd,
             'depth_cmd': depth_cmd,
             'bend_cmd': bend,
             'u_err': u_err,
             'z_err': z_err,
+            # Bend axis diagnostics
+            'bend_delta_err': delta_err,
+            'bend_effort': bend_effort,
+            'bend_effort_saturated': abs(bend_effort) >= (self.bend_effort_limit - 1e-6),
+            'bend_angle_saturated': abs(self._bend_cmd) >= (self.bend_angle_limit - 1e-6),
         }
         return front, back, vertical, bend, dbg
 
@@ -1201,33 +1446,35 @@ class RtBridgeServer(Node):
 
     # ----------------------------- Observation and reward -----------------------------
     def _build_obs_vector(self, state: Dict[str, float], tracking: Dict[str, Any]) -> List[float]:
-        z_error = state['z'] - self._z_ref
         e_lat = float(tracking.get('e_lat', 0.0))
         e_depth_path = float(tracking.get('e_depth_path', 0.0))
         kappa_near_norm = clamp(float(tracking.get('kappa_near', 0.0)) / self.kappa_scale, -1.0, 1.0)
         kappa_look_norm = clamp(float(tracking.get('kappa_look', 0.0)) / self.kappa_scale, -1.0, 1.0)
+        psi_look = float(tracking.get('psi_look', 0.0))
+        motion = self._motion_alignment(state, tracking)
+        course_err = float(motion['course_err'])
 
         obs = [
             tracking['p_near_b'][0],
-            e_lat,
-            e_depth_path,
+            tracking['p_near_b'][1],
+            tracking['p_near_b'][2],
             tracking['p_look_b'][0],
             tracking['p_look_b'][1],
             tracking['p_look_b'][2],
-            math.sin(tracking['psi_near']),
-            math.cos(tracking['psi_near']),
-            math.sin(tracking['psi_look']),
-            math.cos(tracking['psi_look']),
+            e_lat,
+            e_depth_path,
+            math.sin(psi_look),
+            math.cos(psi_look),
+            math.sin(course_err),
+            math.cos(course_err),
             state['u'],
             state['v'],
             state['w'],
             state['r'],
             state['delta'],
             state['delta_dot'],
-            z_error,
             kappa_near_norm,
             kappa_look_norm,
-            self._last_action[0],
             self._last_action[1],
             self._last_action[2],
         ]
@@ -1240,6 +1487,7 @@ class RtBridgeServer(Node):
 
         tracking = self._compute_tracking(state)
         obs = self._build_obs_vector(state, tracking)
+        motion = self._motion_alignment(state, tracking)
 
         info = {
             'has_pose': True,
@@ -1258,6 +1506,9 @@ class RtBridgeServer(Node):
             'u_ref': self._u_ref,
             'delta_ref': self._delta_ref,
             'z_ref': self._z_ref,
+            'course_err': float(motion['course_err']),
+            'sideslip_beta': float(motion['sideslip_beta']),
+            'horizontal_speed': float(motion['horizontal_speed']),
         }
         return obs, info
 
@@ -1273,10 +1524,8 @@ class RtBridgeServer(Node):
         major_waypoint_hits: int,
     ) -> Tuple[float, bool, bool, Dict[str, Any]]:
         e_lat = float(tracking['e_lat'])
-        psi_near = float(tracking['psi_near'])
-        psi_look = float(tracking['psi_look'])
-        e_z = float(state['z'] - self._z_ref)
         e_depth_path = float(tracking['e_depth_path'])
+        psi_look = float(tracking['psi_look'])
 
         e_lat_prev = e_lat
         e_depth_path_prev = e_depth_path
@@ -1290,18 +1539,11 @@ class RtBridgeServer(Node):
                 psi_look_prev = float(tracking_prev['psi_look'])
 
         speed_norm = math.sqrt(state['u'] * state['u'] + state['v'] * state['v'] + state['w'] * state['w'])
+        motion = self._motion_alignment(state, tracking)
+        horizontal_speed = float(motion['horizontal_speed'])
+        sideslip_beta = float(motion['sideslip_beta'])
+        course_err = float(motion['course_err'])
         progress_term = float(delta_s)
-
-        energy_term = (
-            action_now[0] * action_now[0]
-            + action_now[1] * action_now[1]
-            + action_now[2] * action_now[2]
-        )
-        smooth_term = (
-            (action_now[0] - action_prev[0]) ** 2
-            + (action_now[1] - action_prev[1]) ** 2
-            + (action_now[2] - action_prev[2]) ** 2
-        )
 
         within_progress_corridor = bool(
             abs(e_lat) <= self.progress_corridor_lat
@@ -1331,48 +1573,64 @@ class RtBridgeServer(Node):
             huber_loss(e_lat_prev, self.track_huber_delta)
             + self.track_depth_alpha * huber_loss(e_depth_path_prev, self.track_huber_delta)
         )
-        reward_component_tracking_improve = self.w_track * (track_err_prev - track_err_now)
+        track_improve_raw = track_err_prev - track_err_now
+        track_improve_clipped = clamp(track_improve_raw, -self.track_improve_clip, self.track_improve_clip)
+        reward_component_tracking_improve = self.w_track * track_improve_clipped
         reward_component_tracking_abs = -self.w_track_abs * track_err_now
         reward_component_tracking = reward_component_tracking_improve + reward_component_tracking_abs
 
-        reward_component_heading = -self.w_head * (1.0 - math.cos(psi_near))
-        reward_component_lookahead = -self.w_la * (1.0 - math.cos(psi_look))
-        heading_improve = abs(psi_look_prev) - abs(psi_look)
-        reward_component_heading_improve = self.w_heading_improve * heading_improve
-        reward_component_depth = -self.w_depth * abs(e_z)
-        turn_align = float(state['r']) * float(psi_look)
-        reward_component_turn_align = self.w_turn_align * math.tanh(turn_align / self.turn_align_scale)
-        yaw_rate_penalty_scale = clamp(
-            1.0 - abs(psi_look) / self.yaw_rate_penalty_deadband,
-            0.0,
-            1.0,
-        )
-        reward_component_yaw_rate = -self.w_yaw_rate * yaw_rate_penalty_scale * abs(state['r'])
-        speed_track_error = abs(e_lat) + self.track_depth_alpha * abs(e_depth_path)
-        reward_component_speed_track = -self.w_speed_track * speed_norm * speed_track_error
-        reward_component_energy = -self.w_energy * energy_term
-        reward_component_smooth = -self.w_smooth * smooth_term
-
         stall_flag = bool(delta_s < self.eps_s and speed_norm < self.eps_v)
-        back_flag = bool(delta_s < -self.eps_b)
-        reward_component_stall = -self.w_stall if stall_flag else 0.0
-        reward_component_backtrack = -self.w_back if back_flag else 0.0
+
+        reward_component_near = (
+            self.w_near
+            if (track_err_now <= self.near_track_threshold and not stall_flag)
+            else 0.0
+        )
+
+        head_score_now = 1.0 - abs(psi_look) / math.pi
+        head_score_prev = 1.0 - abs(psi_look_prev) / math.pi
+        head_improve_raw = head_score_now - head_score_prev
+        head_improve_clipped = clamp(head_improve_raw, -self.head_improve_clip, self.head_improve_clip)
+
+        head_reward_active = bool(not stall_flag and delta_s > self.eps_s)
+        reward_component_head_abs = self.w_head_abs * head_score_now if head_reward_active else 0.0
+        reward_component_head_improve = self.w_head * head_improve_clipped if head_reward_active else 0.0
+        reward_component_head = reward_component_head_abs + reward_component_head_improve
+
+        course_reward_active = bool(not stall_flag and horizontal_speed > self.course_min_speed)
+        course_score_now = 1.0 - abs(course_err) / math.pi
+        reward_component_course_abs = self.w_course_abs * course_score_now if course_reward_active else 0.0
+        sideslip_abs = abs(sideslip_beta)
+        sideslip_excess = max(0.0, sideslip_abs - self.sideslip_deadband)
+        reward_component_sideslip = -self.w_sideslip * sideslip_excess if course_reward_active else 0.0
+        reward_component_course = reward_component_course_abs + reward_component_sideslip
+
+        reward_component_stall = (
+            -self.w_stall
+            if (stall_flag and self._step_count >= self.stall_min_episode_steps_to_check)
+            else 0.0
+        )
+
+        a_depth_now = float(action_now[2]) if len(action_now) > 2 else 0.0
+        a_depth_prev = float(action_prev[2]) if len(action_prev) > 2 else 0.0
+        depth_action_delta = a_depth_now - a_depth_prev
+        reward_component_depth_smooth = -self.w_depth_smooth * (depth_action_delta * depth_action_delta)
+
+        if stall_flag and self._step_count >= self.stall_min_episode_steps_to_check and not self.path.completed:
+            self._stall_consecutive_count += 1
+        else:
+            self._stall_consecutive_count = 0
+        stalled = bool(self._stall_consecutive_count >= self.stall_consecutive_steps_to_fail)
 
         reward = (
             reward_component_progress
             + reward_component_progress_corridor
             + reward_component_tracking
-            + reward_component_heading
-            + reward_component_lookahead
-            + reward_component_heading_improve
-            + reward_component_depth
-            + reward_component_turn_align
-            + reward_component_yaw_rate
-            + reward_component_speed_track
-            + reward_component_energy
-            + reward_component_smooth
+            + reward_component_head
+            + reward_component_course
+            + reward_component_near
+            + reward_component_depth_smooth
             + reward_component_stall
-            + reward_component_backtrack
         )
 
         reward_component_waypoint = 0.0
@@ -1414,7 +1672,7 @@ class RtBridgeServer(Node):
         )
         collision = bool(state['collision'])
 
-        fail = bool(out_of_bounds or unstable or too_far or collision)
+        fail = bool(out_of_bounds or unstable or too_far or collision or stalled)
         terminated = False
         truncated = False
 
@@ -1435,6 +1693,8 @@ class RtBridgeServer(Node):
                 fail_reason = 'unstable'
             elif goal_escape:
                 fail_reason = 'goal_escape'
+            elif stalled:
+                fail_reason = 'stall'
             elif too_far:
                 fail_reason = 'path_deviation'
 
@@ -1480,9 +1740,6 @@ class RtBridgeServer(Node):
             'delta_s': float(delta_s),
             'e_lat': float(e_lat),
             'e_depth_path': float(e_depth_path),
-            'psi_err_near': float(psi_near),
-            'psi_err_look': float(psi_look),
-            'e_z': float(e_z),
             'within_progress_corridor': within_progress_corridor,
             'progress_gate': float(progress_gate),
             'progress_gate_soft': float(progress_gate_soft),
@@ -1491,16 +1748,30 @@ class RtBridgeServer(Node):
             'offtrack_depth_excess': float(offtrack_depth_excess),
             'kappa_near': float(tracking.get('kappa_near', 0.0)),
             'kappa_look': float(tracking.get('kappa_look', 0.0)),
-            'heading_improve': float(heading_improve),
-            'turn_align': float(turn_align),
-            'yaw_rate_penalty_scale': float(yaw_rate_penalty_scale),
-            'speed_track_error': float(speed_track_error),
+            'psi_look': float(psi_look),
+            'psi_look_prev': float(psi_look_prev),
+            'course_err': float(course_err),
+            'course_score_now': float(course_score_now),
+            'course_reward_active': bool(course_reward_active),
+            'horizontal_speed': float(horizontal_speed),
+            'sideslip_beta': float(sideslip_beta),
+            'sideslip_abs': float(sideslip_abs),
+            'sideslip_excess': float(sideslip_excess),
+            'head_score_now': float(head_score_now),
+            'head_score_prev': float(head_score_prev),
+            'head_improve_raw': float(head_improve_raw),
+            'head_improve_clipped': float(head_improve_clipped),
+            'head_reward_active': bool(head_reward_active),
+            'head_abs_score': float(head_score_now),
+            'track_improve_raw': float(track_improve_raw),
+            'track_improve_clipped': float(track_improve_clipped),
             'track_err_now': float(track_err_now),
             'track_err_prev': float(track_err_prev),
-            'energy_term': float(energy_term),
-            'smooth_term': float(smooth_term),
             'stall_flag': stall_flag,
-            'back_flag': back_flag,
+            'stall_consecutive_count': int(self._stall_consecutive_count),
+            'stall_consecutive_required': int(self.stall_consecutive_steps_to_fail),
+            'stall_min_episode_steps_to_check': int(self.stall_min_episode_steps_to_check),
+            'stalled': stalled,
             'advanced_waypoint': bool(advanced),
             'major_waypoint_hits': int(major_waypoint_hits),
             'path_completed': bool(self.path.completed),
@@ -1519,22 +1790,23 @@ class RtBridgeServer(Node):
             'goal_escape': goal_escape,
             'dist_to_goal': float(dist_to_goal),
             'speed_norm': float(speed_norm),
+            'a_depth_now': float(a_depth_now),
+            'a_depth_prev': float(a_depth_prev),
+            'depth_action_delta': float(depth_action_delta),
             'reward_component_progress': float(reward_component_progress),
             'reward_component_progress_corridor': float(reward_component_progress_corridor),
             'reward_component_tracking': float(reward_component_tracking),
             'reward_component_tracking_improve': float(reward_component_tracking_improve),
             'reward_component_tracking_abs': float(reward_component_tracking_abs),
-            'reward_component_heading': float(reward_component_heading),
-            'reward_component_lookahead': float(reward_component_lookahead),
-            'reward_component_heading_improve': float(reward_component_heading_improve),
-            'reward_component_depth': float(reward_component_depth),
-            'reward_component_turn_align': float(reward_component_turn_align),
-            'reward_component_yaw_rate': float(reward_component_yaw_rate),
-            'reward_component_speed_track': float(reward_component_speed_track),
-            'reward_component_energy': float(reward_component_energy),
-            'reward_component_smooth': float(reward_component_smooth),
+            'reward_component_head_abs': float(reward_component_head_abs),
+            'reward_component_head_improve': float(reward_component_head_improve),
+            'reward_component_head': float(reward_component_head),
+            'reward_component_course_abs': float(reward_component_course_abs),
+            'reward_component_sideslip': float(reward_component_sideslip),
+            'reward_component_course': float(reward_component_course),
+            'reward_component_near': float(reward_component_near),
+            'reward_component_depth_smooth': float(reward_component_depth_smooth),
             'reward_component_stall': float(reward_component_stall),
-            'reward_component_backtrack': float(reward_component_backtrack),
             'reward_component_waypoint': float(reward_component_waypoint),
             'reward_component_fail_penalty': float(reward_component_fail_penalty),
             'reward_component_fail_terminal': float(reward_component_fail_terminal),
@@ -1548,6 +1820,7 @@ class RtBridgeServer(Node):
     # ----------------------------- Episode API -----------------------------
     def _reset_episode(self, request: Dict[str, Any]) -> Dict[str, Any]:
         self._unstable_consecutive_count = 0
+        self._stall_consecutive_count = 0
         path_seed, path_seed_source = self._resolve_path_seed(request)
         curriculum_points, curriculum_stage, train_step = self._resolve_curriculum_path_points(request)
         reset_pose = self._resolve_reset_pose(request)
@@ -1579,6 +1852,9 @@ class RtBridgeServer(Node):
             self._call_set_entity_state(reset_pose=reset_pose)
 
         self._step_count = 0
+
+        if self.hydro_env_enable:
+            self._force_hydro_env_profile('water', reason='reset')
 
         self._sample_domain_randomization()
         self._reset_controller_states(reset_pose['z'])
@@ -1725,6 +2001,21 @@ class RtBridgeServer(Node):
                 float(last_dbg['bend_cmd']),
                 float(last_dbg['depth_cmd']),
             ]
+
+        # Propagate bend axis diagnostics into env info for monitoring
+        info['bend_cmd'] = float(last_dbg.get('bend_cmd', 0.0))
+        for bend_key in (
+            'bend_delta_err', 'bend_effort', 'bend_effort_saturated',
+            'bend_angle_saturated',
+        ):
+            if bend_key in last_dbg:
+                info[bend_key] = last_dbg[bend_key]
+
+        if 'a_bend' in last_dbg:
+            info['bend_action_raw'] = float(last_dbg.get('a_bend', 0.0))
+        info['bend_action_filt'] = float(action_now[1]) if len(action_now) > 1 else 0.0
+        info['bend_actual_rad'] = float(last_state.get('delta', 0.0))
+        info['bend_actual_rad_s'] = float(last_state.get('delta_dot', 0.0))
 
         if self._step_count >= self.max_episode_steps:
             truncated = True
