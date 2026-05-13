@@ -51,11 +51,11 @@ rt_bridge_server:
     depth_ref_filter_tau: 0.35
 
     w_p: 5.0
-    progress_corridor_lat: 0.40
-    progress_corridor_depth: 0.40
+    progress_corridor_lat: 0.30
+    progress_corridor_depth: 0.30
     w_progress_offtrack: 2.5
     progress_outside_gate_min: 0.00
-    w_track: 10.0
+    w_track: 15.0
     w_track_abs: 1.80
     track_improve_clip: 0.1
     w_near: 0.04
@@ -67,7 +67,7 @@ rt_bridge_server:
     w_head: 2.0
     head_improve_clip: 0.04
     w_course_abs: 2.0
-    w_sideslip: 1.0
+    w_sideslip: 2.0
     course_min_speed: 0.05
     sideslip_deadband: 0.10
     w_depth_smooth: 0.0

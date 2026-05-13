@@ -53,6 +53,7 @@ def main() -> None:
     parser.add_argument('--n-eval-episodes', type=int, default=None)
     parser.add_argument('--max-eval-steps', type=int, default=None)
     parser.add_argument('--deterministic-eval', default='', help='Override eval deterministic (true|false)')
+    parser.add_argument('--resume-from', default='', help='Resume training from a checkpoint dir (e.g. models/ppo_xxx/)')
 
     args = parser.parse_args()
 
@@ -242,6 +243,52 @@ def main() -> None:
         n_epochs=n_epochs,
         policy_kwargs=policy_kwargs,
     )
+
+    # --- Resume from checkpoint ---
+    resume_from = args.resume_from.strip()
+    if resume_from:
+        resume_dir = resume_from
+        if not os.path.isdir(resume_dir):
+            resume_dir = os.path.dirname(resume_from)
+        # Find latest checkpoint zip
+        ckpt_files = sorted([
+            f for f in os.listdir(resume_dir)
+            if f.startswith('ppo_ckpt_') and f.endswith('.zip')
+        ])
+        if not ckpt_files:
+            raise FileNotFoundError(f'No ppo_ckpt_*.zip found in {resume_dir}')
+        ckpt_path = os.path.join(resume_dir, ckpt_files[-1])
+        ckpt_step = int(ckpt_files[-1].split('_')[-1].split('.')[0])
+        print(f'Resuming from checkpoint: {ckpt_path} (step {ckpt_step:,})')
+
+        # Load model
+        model = PPO.load(ckpt_path, env=vec_env, device=device, tensorboard_log=tb_dir)
+        model.seed = seed
+
+        # Load VecNormalize stats
+        src_vecnorm = os.path.join(resume_dir, 'vecnormalize.pkl')
+        if os.path.isfile(src_vecnorm):
+            vec_env.load(src_vecnorm)
+            vec_env.training = True
+            import shutil
+            shutil.copy2(src_vecnorm, vecnorm_path)
+            print(f'VecNormalize stats loaded from {src_vecnorm}')
+        else:
+            print(f'WARNING: vecnormalize.pkl not found at {src_vecnorm}, using fresh stats')
+
+        # Sync eval_env normalization
+        from stable_baselines3.common.vec_env import sync_envs_normalization
+        sync_envs_normalization(vec_env, eval_env)
+        eval_env.training = False
+        eval_env.norm_reward = False
+
+        # Adjust remaining timesteps
+        if args.total_timesteps is None:
+            total_timesteps = max(0, total_timesteps - ckpt_step)
+            if total_timesteps <= 0:
+                total_timesteps = int(ppo_cfg.get('total_timesteps', 500_000))
+            print(f'Auto-adjusting remaining timesteps: {total_timesteps:,}')
+    # --- End resume ---
 
     checkpoint_callback = CheckpointCallback(
         save_freq=max(1, int(save_freq)),

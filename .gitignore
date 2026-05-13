@@ -5,3 +5,5 @@ log/
 pycache/
 .vscode/
 .DS_Store
+*.json
+*.zip
