@@ -208,6 +208,7 @@ class RtBridgeServer(Node):
         self.declare_parameter('w_head_abs', 1.50)
         self.declare_parameter('w_head', 0.50)
         self.declare_parameter('head_improve_clip', 0.04)
+        self.declare_parameter('head_track_gate_delta', 0.30)
         self.declare_parameter('w_course_abs', 2.0)
         self.declare_parameter('w_sideslip', 1.0)
         self.declare_parameter('course_min_speed', 0.05)
@@ -417,6 +418,7 @@ class RtBridgeServer(Node):
         self.w_head_abs = max(0.0, float(self.get_parameter('w_head_abs').value))
         self.w_head = max(0.0, float(self.get_parameter('w_head').value))
         self.head_improve_clip = max(1e-6, float(self.get_parameter('head_improve_clip').value))
+        self.head_track_gate_delta = max(0.01, float(self.get_parameter('head_track_gate_delta').value))
         self.w_course_abs = max(0.0, float(self.get_parameter('w_course_abs').value))
         self.w_sideslip = max(0.0, float(self.get_parameter('w_sideslip').value))
         self.course_min_speed = max(0.0, float(self.get_parameter('course_min_speed').value))
@@ -649,7 +651,7 @@ class RtBridgeServer(Node):
         self._dr_surge_gain = 1.0
         self._dr_vertical_gain = 1.0
         self._dr_sensor_noise_std = 0.0
-        self.obs_dim = 22
+        self.obs_dim = 28
 
         self._last_advanced_index = -1
         self._next_major_waypoint_index = 1
@@ -1454,27 +1456,49 @@ class RtBridgeServer(Node):
         motion = self._motion_alignment(state, tracking)
         course_err = float(motion['course_err'])
 
+        # Normalize roll/pitch to [-1, 1] using max_roll_rad / max_pitch_rad
+        roll_norm = clamp(float(state['roll']) / max(1e-3, self.max_roll_rad), -1.0, 1.0)
+        pitch_norm = clamp(float(state['pitch']) / max(1e-3, self.max_pitch_rad), -1.0, 1.0)
+
+        # Control references — expose inner-loop targets so policy can see its own commands
+        u_ref_norm = clamp(self._u_ref / 1.0, -1.0, 1.0)       # typical range ~0–0.67 m/s
+        z_ref_norm = clamp((self._z_ref + 60.0) / 10.0, -1.0, 1.0)  # centre around -60m, ±10m
+        delta_ref_norm = clamp(self._delta_ref / self.delta_max_rad, -1.0, 1.0)
+
         obs = [
+            # Path geometry in body frame (6)
             tracking['p_near_b'][0],
             tracking['p_near_b'][1],
             tracking['p_near_b'][2],
             tracking['p_look_b'][0],
             tracking['p_look_b'][1],
             tracking['p_look_b'][2],
+            # Explicit tracking errors (2)
             e_lat,
             e_depth_path,
+            # Heading & course alignment (4)
             math.sin(psi_look),
             math.cos(psi_look),
             math.sin(course_err),
             math.cos(course_err),
+            # Vehicle state (8)
             state['u'],
             state['v'],
             state['w'],
             state['r'],
+            roll_norm,
+            pitch_norm,
             state['delta'],
             state['delta_dot'],
+            # Path curvature (2)
             kappa_near_norm,
             kappa_look_norm,
+            # Control references (3)
+            u_ref_norm,
+            z_ref_norm,
+            delta_ref_norm,
+            # Action history (3)
+            self._last_action[0],
             self._last_action[1],
             self._last_action[2],
         ]
@@ -1592,9 +1616,13 @@ class RtBridgeServer(Node):
         head_improve_raw = head_score_now - head_score_prev
         head_improve_clipped = clamp(head_improve_raw, -self.head_improve_clip, self.head_improve_clip)
 
-        head_reward_active = bool(not stall_flag and delta_s > self.eps_s)
-        reward_component_head_abs = self.w_head_abs * head_score_now if head_reward_active else 0.0
-        reward_component_head_improve = self.w_head * head_improve_clipped if head_reward_active else 0.0
+        # Tracking-gated head reward:
+        #   head_gate = 1.0 when track_err ≤ gate_delta, decays toward 0 as error grows.
+        #   This prevents the policy from receiving strong heading rewards when it's far off-path.
+        head_gate = clamp(1.0 - track_err_now / max(1e-3, self.head_track_gate_delta), 0.0, 1.0)
+        head_reward_active = bool(not stall_flag and delta_s > self.eps_s and head_gate > 1e-6)
+        reward_component_head_abs = self.w_head_abs * head_score_now * head_gate if head_reward_active else 0.0
+        reward_component_head_improve = self.w_head * head_improve_clipped * head_gate if head_reward_active else 0.0
         reward_component_head = reward_component_head_abs + reward_component_head_improve
 
         course_reward_active = bool(not stall_flag and horizontal_speed > self.course_min_speed)
@@ -1762,6 +1790,7 @@ class RtBridgeServer(Node):
             'head_improve_raw': float(head_improve_raw),
             'head_improve_clipped': float(head_improve_clipped),
             'head_reward_active': bool(head_reward_active),
+            'head_gate': float(head_gate),
             'head_abs_score': float(head_score_now),
             'track_improve_raw': float(track_improve_raw),
             'track_improve_clipped': float(track_improve_clipped),

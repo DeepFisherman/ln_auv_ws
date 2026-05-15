@@ -15,7 +15,7 @@ class TcpAuvEnv(gym.Env):
         self,
         host: str = '127.0.0.1',
         port: int = 9900,
-        obs_dim: int = 22,
+        obs_dim: int = 28,
         action_dim: int = 3,
         timeout_sec: float = 15.0,
         tanh_action: bool = True,
