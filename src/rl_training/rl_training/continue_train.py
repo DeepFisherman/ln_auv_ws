@@ -59,6 +59,7 @@ def main() -> None:
 
     from .config_utils import load_hierarchical_config
     from .eval_utils import (
+        BendDiagnosticCallback,
         CurriculumTrainStepCallback,
         EpisodeEndReasonCallback,
         PeriodicPathEvalCallback,
@@ -87,7 +88,7 @@ def main() -> None:
 
     host = args.host.strip() or str(env_cfg.get('host', '127.0.0.1'))
     port = int(args.port if args.port is not None else env_cfg.get('port', 9900))
-    obs_dim = int(env_cfg.get('obs_dim', 22))
+    obs_dim = int(env_cfg.get('obs_dim', 28))
     action_dim = int(env_cfg.get('action_dim', 3))
     timeout_sec = float(env_cfg.get('timeout_sec', 15.0))
     tanh_action = bool(env_cfg.get('tanh_action', True))
@@ -147,7 +148,9 @@ def main() -> None:
 
     vecnorm_path = os.path.join(os.path.dirname(model_path), 'vecnormalize.pkl')
     if os.path.isfile(vecnorm_path):
-        vec_env = VecNormalize.load(vecnorm_path, vec_env)
+        # VecNormalize.load wraps a raw env; unwrap the inner env first
+        inner_env = vec_env.venv
+        vec_env = VecNormalize.load(vecnorm_path, inner_env)
     vec_env.training = True
     vec_env.norm_reward = False
 
@@ -194,8 +197,9 @@ def main() -> None:
     )
 
     callback_items = [
-        CurriculumTrainStepCallback(),
+        CurriculumTrainStepCallback(eval_env=eval_env),
         EpisodeEndReasonCallback(),
+        BendDiagnosticCallback(log_interval=2048, verbose=1),
         vecnorm_callback,
         checkpoint_callback,
         eval_callback,

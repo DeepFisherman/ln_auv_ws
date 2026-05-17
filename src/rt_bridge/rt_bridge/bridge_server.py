@@ -209,8 +209,11 @@ class RtBridgeServer(Node):
         self.declare_parameter('w_head', 0.50)
         self.declare_parameter('head_improve_clip', 0.04)
         self.declare_parameter('head_track_gate_delta', 0.30)
+        self.declare_parameter('w_heading_perp', 0.0)
+        self.declare_parameter('heading_perp_deadband_deg', 45.0)
         self.declare_parameter('w_course_abs', 2.0)
         self.declare_parameter('w_sideslip', 1.0)
+        self.declare_parameter('w_crab', 0.0)
         self.declare_parameter('course_min_speed', 0.05)
         self.declare_parameter('sideslip_deadband', 0.10)
         self.declare_parameter('w_energy', 0.0)
@@ -419,8 +422,13 @@ class RtBridgeServer(Node):
         self.w_head = max(0.0, float(self.get_parameter('w_head').value))
         self.head_improve_clip = max(1e-6, float(self.get_parameter('head_improve_clip').value))
         self.head_track_gate_delta = max(0.01, float(self.get_parameter('head_track_gate_delta').value))
+        self.w_heading_perp = max(0.0, float(self.get_parameter('w_heading_perp').value))
+        self.heading_perp_deadband_rad = math.radians(
+            clamp(float(self.get_parameter('heading_perp_deadband_deg').value), 0.0, 89.0)
+        )
         self.w_course_abs = max(0.0, float(self.get_parameter('w_course_abs').value))
         self.w_sideslip = max(0.0, float(self.get_parameter('w_sideslip').value))
+        self.w_crab = max(0.0, float(self.get_parameter('w_crab').value))
         self.course_min_speed = max(0.0, float(self.get_parameter('course_min_speed').value))
         self.sideslip_deadband = max(0.0, float(self.get_parameter('sideslip_deadband').value))
         self.w_energy = float(self.get_parameter('w_energy').value)
@@ -1611,8 +1619,8 @@ class RtBridgeServer(Node):
             else 0.0
         )
 
-        head_score_now = 1.0 - abs(psi_look) / math.pi
-        head_score_prev = 1.0 - abs(psi_look_prev) / math.pi
+        head_score_now = math.cos(psi_look)
+        head_score_prev = math.cos(psi_look_prev)
         head_improve_raw = head_score_now - head_score_prev
         head_improve_clipped = clamp(head_improve_raw, -self.head_improve_clip, self.head_improve_clip)
 
@@ -1624,14 +1632,20 @@ class RtBridgeServer(Node):
         reward_component_head_abs = self.w_head_abs * head_score_now * head_gate if head_reward_active else 0.0
         reward_component_head_improve = self.w_head * head_improve_clipped * head_gate if head_reward_active else 0.0
         reward_component_head = reward_component_head_abs + reward_component_head_improve
+        heading_perp_excess = max(0.0, abs(psi_look) - self.heading_perp_deadband_rad)
+        heading_perp_scale = max(1e-6, (0.5 * math.pi) - self.heading_perp_deadband_rad)
+        heading_perp_ratio = heading_perp_excess / heading_perp_scale
+        reward_component_heading_perp = -self.w_heading_perp * heading_perp_ratio * heading_perp_ratio
 
         course_reward_active = bool(not stall_flag and horizontal_speed > self.course_min_speed)
-        course_score_now = 1.0 - abs(course_err) / math.pi
+        course_score_now = math.cos(course_err)
         reward_component_course_abs = self.w_course_abs * course_score_now if course_reward_active else 0.0
         sideslip_abs = abs(sideslip_beta)
         sideslip_excess = max(0.0, sideslip_abs - self.sideslip_deadband)
         reward_component_sideslip = -self.w_sideslip * sideslip_excess if course_reward_active else 0.0
-        reward_component_course = reward_component_course_abs + reward_component_sideslip
+        crab_ratio = min(2.0, heading_perp_ratio)
+        reward_component_crab = -self.w_crab * sideslip_excess * crab_ratio if course_reward_active else 0.0
+        reward_component_course = reward_component_course_abs + reward_component_sideslip + reward_component_crab
 
         reward_component_stall = (
             -self.w_stall
@@ -1655,6 +1669,7 @@ class RtBridgeServer(Node):
             + reward_component_progress_corridor
             + reward_component_tracking
             + reward_component_head
+            + reward_component_heading_perp
             + reward_component_course
             + reward_component_near
             + reward_component_depth_smooth
@@ -1792,6 +1807,8 @@ class RtBridgeServer(Node):
             'head_reward_active': bool(head_reward_active),
             'head_gate': float(head_gate),
             'head_abs_score': float(head_score_now),
+            'heading_perp_excess': float(heading_perp_excess),
+            'heading_perp_ratio': float(heading_perp_ratio),
             'track_improve_raw': float(track_improve_raw),
             'track_improve_clipped': float(track_improve_clipped),
             'track_err_now': float(track_err_now),
@@ -1830,8 +1847,10 @@ class RtBridgeServer(Node):
             'reward_component_head_abs': float(reward_component_head_abs),
             'reward_component_head_improve': float(reward_component_head_improve),
             'reward_component_head': float(reward_component_head),
+            'reward_component_heading_perp': float(reward_component_heading_perp),
             'reward_component_course_abs': float(reward_component_course_abs),
             'reward_component_sideslip': float(reward_component_sideslip),
+            'reward_component_crab': float(reward_component_crab),
             'reward_component_course': float(reward_component_course),
             'reward_component_near': float(reward_component_near),
             'reward_component_depth_smooth': float(reward_component_depth_smooth),

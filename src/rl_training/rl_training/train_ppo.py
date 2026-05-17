@@ -258,7 +258,7 @@ def main() -> None:
         if not ckpt_files:
             raise FileNotFoundError(f'No ppo_ckpt_*.zip found in {resume_dir}')
         ckpt_path = os.path.join(resume_dir, ckpt_files[-1])
-        ckpt_step = int(ckpt_files[-1].split('_')[-1].split('.')[0])
+        ckpt_step = int(ckpt_files[-1].replace('ppo_ckpt_', '').replace('_steps.zip', ''))
         print(f'Resuming from checkpoint: {ckpt_path} (step {ckpt_step:,})')
 
         # Load model
@@ -268,7 +268,9 @@ def main() -> None:
         # Load VecNormalize stats
         src_vecnorm = os.path.join(resume_dir, 'vecnormalize.pkl')
         if os.path.isfile(src_vecnorm):
-            vec_env.load(src_vecnorm)
+            # VecNormalize.load wraps a raw env; unwrap the inner env first
+            inner_env = vec_env.venv
+            vec_env = VecNormalize.load(src_vecnorm, inner_env)
             vec_env.training = True
             import shutil
             shutil.copy2(src_vecnorm, vecnorm_path)

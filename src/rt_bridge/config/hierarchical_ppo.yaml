@@ -63,12 +63,15 @@ rt_bridge_server:
     track_huber_delta: 0.20
     track_depth_alpha: 1.20
     scale_track: 25.0
-    w_head_abs: 2.0
+    w_head_abs: 3.0
     w_head: 0.5
     head_improve_clip: 0.04
     head_track_gate_delta: 0.30
+    w_heading_perp: 4.0
+    heading_perp_deadband_deg: 45.0
     w_course_abs: 2.0
-    w_sideslip: 2.0
+    w_sideslip: 4.0
+    w_crab: 3.0
     course_min_speed: 0.05
     sideslip_deadband: 0.10
     w_depth_smooth: 0.0

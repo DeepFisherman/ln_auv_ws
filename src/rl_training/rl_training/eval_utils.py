@@ -18,8 +18,10 @@ DEFAULT_REWARD_TERM_NAMES = [
     'head_abs',
     'head_improve',
     'head',
+    'heading_perp',
     'course_abs',
     'sideslip',
+    'crab',
     'course',
     'near',
     'depth_smooth',
@@ -43,8 +45,10 @@ def infer_expected_reward_terms(reward_cfg: Dict[str, Any]) -> List[str]:
         ('w_head_abs', 'head_abs'),
         ('w_head', 'head'),
         ('head_improve_clip', 'head_improve'),
+        ('w_heading_perp', 'heading_perp'),
         ('w_course_abs', 'course_abs'),
         ('w_sideslip', 'sideslip'),
+        ('w_crab', 'crab'),
         ('w_near', 'near'),
         ('w_depth_smooth', 'depth_smooth'),
         ('w_stall', 'stall'),
@@ -176,13 +180,17 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
     e_depth_list: List[float] = []
     psi_look_list: List[float] = []
     course_err_list: List[float] = []
+    sideslip_list: List[float] = []
     bend_cmd_list: List[float] = []
     bend_actual_list: List[float] = []
+    bend_error_list: List[float] = []
+    action_depth_list: List[float] = []
     speed_norm_list: List[float] = []
     reward_step_list: List[float] = []
 
     for _ in range(max_steps):
         action, _ = model.predict(obs, deterministic=deterministic)
+        action_arr = np.asarray(action, dtype=np.float32).reshape(-1)
         obs, reward, terminated, truncated, info = _step_single_env(env, action)
         last_info = dict(info)
         total_reward += float(reward)
@@ -198,8 +206,12 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
         e_depth_list.append(float(info.get('e_depth_path', 0.0)))
         psi_look_list.append(float(info.get('psi_look', 0.0)))
         course_err_list.append(float(info.get('course_err', 0.0)))
+        sideslip_list.append(float(info.get('sideslip_beta', 0.0)))
         bend_cmd_list.append(float(info.get('bend_cmd', 0.0)))
-        bend_actual_list.append(float(info.get('bend_actual_rad', info.get('delta_ref', 0.0))))
+        bend_actual = float(info.get('bend_actual_rad', info.get('delta_ref', 0.0)))
+        bend_actual_list.append(bend_actual)
+        bend_error_list.append(float(info.get('bend_delta_err', info.get('bend_cmd', 0.0) - bend_actual)))
+        action_depth_list.append(float(action_arr[2]) if action_arr.size > 2 else 0.0)
         speed_norm_list.append(float(info.get('speed_norm', 0.0)))
         reward_step_list.append(float(reward))
 
@@ -226,10 +238,18 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
             'e_depth_abs_max': float(max(abs(v) for v in e_depth_list)),
             'psi_look_abs_mean_deg': float(sum(abs(v) for v in psi_look_list) / n * 180.0 / math.pi),
             'psi_look_abs_max_deg': float(max(abs(v) for v in psi_look_list) * 180.0 / math.pi),
+            'psi_look_abs_over_45_ratio': float(sum(1 for v in psi_look_list if abs(v) > math.radians(45.0)) / n),
+            'psi_look_abs_over_60_ratio': float(sum(1 for v in psi_look_list if abs(v) > math.radians(60.0)) / n),
+            'psi_look_abs_over_90_ratio': float(sum(1 for v in psi_look_list if abs(v) > math.radians(90.0)) / n),
             'course_err_abs_mean_deg': float(sum(abs(v) for v in course_err_list) / n * 180.0 / math.pi),
             'course_err_abs_max_deg': float(max(abs(v) for v in course_err_list) * 180.0 / math.pi),
+            'sideslip_abs_mean_deg': float(sum(abs(v) for v in sideslip_list) / n * 180.0 / math.pi),
+            'sideslip_abs_max_deg': float(max(abs(v) for v in sideslip_list) * 180.0 / math.pi),
+            'sideslip_abs_over_45_ratio': float(sum(1 for v in sideslip_list if abs(v) > math.radians(45.0)) / n),
             'bend_cmd_abs_mean_rad': float(sum(abs(v) for v in bend_cmd_list) / n),
             'bend_actual_abs_mean_rad': float(sum(abs(v) for v in bend_actual_list) / n),
+            'bend_error_abs_mean_rad': float(sum(abs(v) for v in bend_error_list) / n),
+            'depth_action_abs_mean': float(sum(abs(v) for v in action_depth_list) / n),
             'speed_norm_mean': float(sum(speed_norm_list) / n),
             'reward_per_step_mean': float(total_reward / n),
         },
