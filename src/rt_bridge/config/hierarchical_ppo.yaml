@@ -84,11 +84,13 @@ rt_bridge_server:
     r_fail: -40.0
 
     curriculum_enable_path_points: true
-    curriculum_step_stage1_end: 400000
-    curriculum_step_stage2_end: 700000
+    curriculum_step_stage1_end: 250000
+    curriculum_step_stage2_end: 500000
+    curriculum_step_stage3_end: 950000
     curriculum_path_points_stage1: 5
-    curriculum_path_points_stage2: 7
-    curriculum_path_points_stage3: 10
+    curriculum_path_points_stage2: 6
+    curriculum_path_points_stage3: 8
+    curriculum_path_points_stage4: 10
 
     progress_scale: 1.0
     eps_s: 0.02

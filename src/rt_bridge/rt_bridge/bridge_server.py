@@ -238,11 +238,13 @@ class RtBridgeServer(Node):
         self.declare_parameter('r_fail', -40.0)
         self.declare_parameter('r_waypoint', 0.0)
         self.declare_parameter('curriculum_enable_path_points', False)
-        self.declare_parameter('curriculum_step_stage1_end', 150000)
-        self.declare_parameter('curriculum_step_stage2_end', 250000)
-        self.declare_parameter('curriculum_path_points_stage1', 4)
-        self.declare_parameter('curriculum_path_points_stage2', 7)
-        self.declare_parameter('curriculum_path_points_stage3', 10)
+        self.declare_parameter('curriculum_step_stage1_end', 250000)
+        self.declare_parameter('curriculum_step_stage2_end', 500000)
+        self.declare_parameter('curriculum_step_stage3_end', 950000)
+        self.declare_parameter('curriculum_path_points_stage1', 5)
+        self.declare_parameter('curriculum_path_points_stage2', 6)
+        self.declare_parameter('curriculum_path_points_stage3', 8)
+        self.declare_parameter('curriculum_path_points_stage4', 10)
 
         self.declare_parameter('max_roll_deg', 50.0)
         self.declare_parameter('max_pitch_deg', 40.0)
@@ -447,9 +449,14 @@ class RtBridgeServer(Node):
             self.curriculum_step_stage1_end,
             int(self.get_parameter('curriculum_step_stage2_end').value),
         )
+        self.curriculum_step_stage3_end = max(
+            self.curriculum_step_stage2_end,
+            int(self.get_parameter('curriculum_step_stage3_end').value),
+        )
         self.curriculum_path_points_stage1 = max(2, int(self.get_parameter('curriculum_path_points_stage1').value))
         self.curriculum_path_points_stage2 = max(2, int(self.get_parameter('curriculum_path_points_stage2').value))
         self.curriculum_path_points_stage3 = max(2, int(self.get_parameter('curriculum_path_points_stage3').value))
+        self.curriculum_path_points_stage4 = max(2, int(self.get_parameter('curriculum_path_points_stage4').value))
 
         self.progress_scale = max(1e-4, float(self.get_parameter('progress_scale').value))
         self.eps_s = max(0.0, float(self.get_parameter('eps_s').value))
@@ -979,7 +986,9 @@ class RtBridgeServer(Node):
             return int(self.curriculum_path_points_stage1), 'stage1', int(train_step)
         if train_step < self.curriculum_step_stage2_end:
             return int(self.curriculum_path_points_stage2), 'stage2', int(train_step)
-        return int(self.curriculum_path_points_stage3), 'stage3', int(train_step)
+        if train_step < self.curriculum_step_stage3_end:
+            return int(self.curriculum_path_points_stage3), 'stage3', int(train_step)
+        return int(self.curriculum_path_points_stage4), 'stage4', int(train_step)
 
     def _sample_domain_randomization(self) -> None:
         if self.dr_enable_thruster_gain:
