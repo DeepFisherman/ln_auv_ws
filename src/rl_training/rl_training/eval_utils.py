@@ -184,6 +184,7 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
     bend_cmd_list: List[float] = []
     bend_actual_list: List[float] = []
     bend_error_list: List[float] = []
+    bend_link_source_count = 0
     action_depth_list: List[float] = []
     speed_norm_list: List[float] = []
     reward_step_list: List[float] = []
@@ -211,6 +212,8 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
         bend_actual = float(info.get('bend_actual_rad', info.get('delta_ref', 0.0)))
         bend_actual_list.append(bend_actual)
         bend_error_list.append(float(info.get('bend_delta_err', info.get('bend_cmd', 0.0) - bend_actual)))
+        if str(info.get('bend_state_source', '')) == 'link_states':
+            bend_link_source_count += 1
         action_depth_list.append(float(action_arr[2]) if action_arr.size > 2 else 0.0)
         speed_norm_list.append(float(info.get('speed_norm', 0.0)))
         reward_step_list.append(float(reward))
@@ -249,6 +252,7 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
             'bend_cmd_abs_mean_rad': float(sum(abs(v) for v in bend_cmd_list) / n),
             'bend_actual_abs_mean_rad': float(sum(abs(v) for v in bend_actual_list) / n),
             'bend_error_abs_mean_rad': float(sum(abs(v) for v in bend_error_list) / n),
+            'bend_state_link_ratio': float(bend_link_source_count / n),
             'depth_action_abs_mean': float(sum(abs(v) for v in action_depth_list) / n),
             'speed_norm_mean': float(sum(speed_norm_list) / n),
             'reward_per_step_mean': float(total_reward / n),
@@ -490,6 +494,7 @@ class BendDiagnosticCallback(BaseCallback):
         self._buf_bend_actual: List[float] = []
         self._buf_bend_delta_err: List[float] = []
         self._buf_bend_effort: List[float] = []
+        self._count_link_state_source: int = 0
         self._count_effort_saturated: int = 0
         self._count_angle_saturated: int = 0
         self._total_steps: int = 0
@@ -520,6 +525,8 @@ class BendDiagnosticCallback(BaseCallback):
             self._buf_bend_delta_err.append(b_err)
             self._buf_bend_effort.append(b_eff)
 
+            if str(info.get('bend_state_source', '')) == 'link_states':
+                self._count_link_state_source += 1
             if bool(info.get('bend_effort_saturated', False)):
                 self._count_effort_saturated += 1
             if bool(info.get('bend_angle_saturated', False)):
@@ -560,6 +567,7 @@ class BendDiagnosticCallback(BaseCallback):
         self.logger.record('bend_diag/delta_err_abs_max_deg', float(np.max(np.abs(arr_err))) * 180.0 / math.pi)
         self.logger.record('bend_diag/effort_abs_mean', float(np.mean(np.abs(arr_eff))))
         self.logger.record('bend_diag/effort_abs_max', float(np.max(np.abs(arr_eff))))
+        self.logger.record('bend_diag/link_state_source_ratio', float(self._count_link_state_source / max(1, n)))
         self.logger.record('bend_diag/effort_saturated_ratio', float(self._count_effort_saturated / max(1, n)))
         self.logger.record('bend_diag/angle_saturated_ratio', float(self._count_angle_saturated / max(1, n)))
 
@@ -573,6 +581,7 @@ class BendDiagnosticCallback(BaseCallback):
             f'  bend_actual | |mean|={np.mean(np.abs(arr_act)):.4f} rad  max|act|={np.max(np.abs(arr_act)):.4f} rad',
             f'  delta_err   | |mean|={np.mean(np.abs(arr_err))*180/math.pi:.2f}deg  max|err|={np.max(np.abs(arr_err))*180/math.pi:.2f}deg',
             f'  bend_effort | |mean|={np.mean(np.abs(arr_eff)):.2f}  max|eff|={np.max(np.abs(arr_eff)):.2f}  (limit={self._get_bend_effort_limit():.1f})',
+            f'  state_src   | link_states={self._count_link_state_source}/{n}',
             f'  saturations | effort={self._count_effort_saturated}/{n}  angle={self._count_angle_saturated}/{n}',
         ]
         print('\n'.join(lines))
@@ -601,6 +610,7 @@ class BendDiagnosticCallback(BaseCallback):
         self._buf_bend_actual.clear()
         self._buf_bend_delta_err.clear()
         self._buf_bend_effort.clear()
+        self._count_link_state_source = 0
         self._count_effort_saturated = 0
         self._count_angle_saturated = 0
         self._total_steps = 0

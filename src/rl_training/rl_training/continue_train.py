@@ -37,6 +37,11 @@ def main() -> None:
     parser.add_argument('--port', type=int, default=None)
     parser.add_argument('--device', default='')
     parser.add_argument('--additional-timesteps', type=int, default=None)
+    parser.add_argument(
+        '--vecnormalize-path',
+        default='',
+        help='Optional VecNormalize .pkl path. Defaults to vecnormalize.pkl beside --model-path.',
+    )
 
     parser.add_argument('--run-name', default='')
     parser.add_argument('--output-root', default='')
@@ -146,11 +151,28 @@ def main() -> None:
     vec_env = DummyVecEnv([train_env_fn])
     vec_env = VecNormalize(vec_env, norm_obs=True, norm_reward=False, clip_obs=10.0)
 
-    vecnorm_path = os.path.join(os.path.dirname(model_path), 'vecnormalize.pkl')
+    vecnorm_path = (
+        os.path.abspath(args.vecnormalize_path.strip())
+        if args.vecnormalize_path.strip()
+        else os.path.join(os.path.dirname(model_path), 'vecnormalize.pkl')
+    )
     if os.path.isfile(vecnorm_path):
+        try:
+            if os.path.getmtime(vecnorm_path) > os.path.getmtime(model_path) + 60.0:
+                print(
+                    'WARNING: VecNormalize stats are newer than the model checkpoint. '
+                    f'vecnormalize={vecnorm_path} model={model_path}. '
+                    'If you are rolling back to an older checkpoint, pass a matching '
+                    '--vecnormalize-path when available.'
+                )
+        except OSError:
+            pass
         # VecNormalize.load wraps a raw env; unwrap the inner env first
         inner_env = vec_env.venv
         vec_env = VecNormalize.load(vecnorm_path, inner_env)
+        print(f'VecNormalize stats loaded from {vecnorm_path}')
+    else:
+        print(f'WARNING: vecnormalize.pkl not found at {vecnorm_path}, using fresh normalization stats')
     vec_env.training = True
     vec_env.norm_reward = False
 

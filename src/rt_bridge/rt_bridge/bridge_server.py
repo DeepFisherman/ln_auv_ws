@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from geometry_msgs.msg import TransformStamped
-from gazebo_msgs.msg import EntityState
+from gazebo_msgs.msg import EntityState, LinkStates
 from gazebo_msgs.srv import SetEntityState
 from nav_msgs.msg import Odometry, Path
 from rclpy.executors import MultiThreadedExecutor
@@ -62,6 +62,25 @@ def euler_to_quat(roll: float, pitch: float, yaw: float) -> Tuple[float, float, 
     qy = cr * sp * cy + sr * cp * sy
     qz = cr * cp * sy - sr * sp * cy
     return qx, qy, qz, qw
+
+
+def quat_inverse(q: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
+    x, y, z, w = q
+    return -x, -y, -z, w
+
+
+def quat_multiply(
+    a: Tuple[float, float, float, float],
+    b: Tuple[float, float, float, float],
+) -> Tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
 
 
 def rotate_world_to_body(dx: float, dy: float, dz: float, yaw: float) -> Tuple[float, float, float]:
@@ -340,6 +359,10 @@ class RtBridgeServer(Node):
         self.declare_parameter('pose_source', 'both')  # pose_gt | odom | both
         self.declare_parameter('enable_base_tf_broadcast', True)
         self.declare_parameter('base_tf_max_rate_hz', 30.0)
+        self.declare_parameter('bend_state_use_link_fallback', True)
+        self.declare_parameter('bend_state_joint_timeout_sec', 0.5)
+        self.declare_parameter('bend_state_front_link_name', '')
+        self.declare_parameter('bend_state_back_link_name', '')
 
         # Reset and safety topic
         self.declare_parameter('reset_use_set_entity_state', True)
@@ -568,6 +591,18 @@ class RtBridgeServer(Node):
         self.reset_call_reset_world = bool(self.get_parameter('reset_call_reset_world').value)
         self.reset_call_reset_simulation = bool(self.get_parameter('reset_call_reset_simulation').value)
         self.entity_name = str(self.get_parameter('entity_name').value)
+        self.bend_state_use_link_fallback = bool(self.get_parameter('bend_state_use_link_fallback').value)
+        self.bend_state_joint_timeout_sec = max(
+            0.0, float(self.get_parameter('bend_state_joint_timeout_sec').value)
+        )
+        front_link_param = str(self.get_parameter('bend_state_front_link_name').value).strip()
+        back_link_param = str(self.get_parameter('bend_state_back_link_name').value).strip()
+        self.bend_state_front_link_name = (
+            front_link_param if front_link_param else f'{self.entity_name}::{self.namespace}/front_base_link'
+        )
+        self.bend_state_back_link_name = (
+            back_link_param if back_link_param else f'{self.entity_name}::{self.namespace}/back_base_link'
+        )
         self.reset_pose = {
             'x': float(self.get_parameter('reset_x').value),
             'y': float(self.get_parameter('reset_y').value),
@@ -600,6 +635,15 @@ class RtBridgeServer(Node):
             )
             enabled_pose_topics.append(f'/{ns}/odom')
         self.joint_sub = self.create_subscription(JointState, f'/{ns}/joint_states', self._on_joint_state, 20)
+        self.link_states_sub = None
+        if self.bend_state_use_link_fallback:
+            link_qos = QoSProfile(
+                history=QoSHistoryPolicy.KEEP_LAST,
+                depth=5,
+                reliability=QoSReliabilityPolicy.RELIABLE,
+                durability=QoSDurabilityPolicy.VOLATILE,
+            )
+            self.link_states_sub = self.create_subscription(LinkStates, '/gazebo/link_states', self._on_link_states, link_qos)
         self.collision_sub = None
         if self.collision_topic:
             self.collision_sub = self.create_subscription(Bool, self.collision_topic, self._on_collision_flag, 20)
@@ -638,8 +682,14 @@ class RtBridgeServer(Node):
         self._latest_pose_source = ''
         self._latest_delta = 0.0
         self._latest_delta_dot = 0.0
-        self._last_delta_time = time.time()
+        self._latest_delta_source = 'init'
+        self._last_delta_time = 0.0
         self._last_delta_value = 0.0
+        self._latest_link_delta = 0.0
+        self._latest_link_delta_dot = 0.0
+        self._last_link_delta_time = 0.0
+        self._last_link_delta_value = 0.0
+        self._link_state_indices: Optional[Tuple[int, int]] = None
         self._collision_flag = False
 
         self._path_points: List[Tuple[float, float, float]] = []
@@ -1144,9 +1194,44 @@ class RtBridgeServer(Node):
         with self._state_lock:
             self._latest_delta = delta
             self._latest_delta_dot = delta_dot
+            self._latest_delta_source = 'joint_states'
+            self._last_delta_time = now
+            self._last_delta_value = delta
 
-        self._last_delta_time = now
-        self._last_delta_value = delta
+    def _on_link_states(self, msg: LinkStates) -> None:
+        indices = self._link_state_indices
+        if indices is None:
+            try:
+                indices = (
+                    msg.name.index(self.bend_state_front_link_name),
+                    msg.name.index(self.bend_state_back_link_name),
+                )
+                self._link_state_indices = indices
+            except ValueError:
+                return
+
+        front_idx, back_idx = indices
+        if front_idx >= len(msg.pose) or back_idx >= len(msg.pose):
+            self._link_state_indices = None
+            return
+
+        qf_msg = msg.pose[front_idx].orientation
+        qb_msg = msg.pose[back_idx].orientation
+        q_front = (qf_msg.x, qf_msg.y, qf_msg.z, qf_msg.w)
+        q_back = (qb_msg.x, qb_msg.y, qb_msg.z, qb_msg.w)
+        q_rel = quat_multiply(quat_inverse(q_front), q_back)
+        _, _, delta = quat_to_euler(*q_rel)
+        delta = wrap_to_pi(delta)
+
+        now = time.time()
+        dt = max(1e-3, now - self._last_link_delta_time) if self._last_link_delta_time > 0.0 else 1e-3
+        delta_dot = (delta - self._last_link_delta_value) / dt if self._last_link_delta_time > 0.0 else 0.0
+
+        with self._state_lock:
+            self._latest_link_delta = delta
+            self._latest_link_delta_dot = delta_dot
+            self._last_link_delta_time = now
+            self._last_link_delta_value = delta
 
     def _on_collision_flag(self, msg: Bool) -> None:
         with self._state_lock:
@@ -1158,14 +1243,33 @@ class RtBridgeServer(Node):
 
     # ----------------------------- State and geometry -----------------------------
     def _get_vehicle_state(self) -> Optional[Dict[str, float]]:
+        now = time.time()
         with self._state_lock:
             pose = self._latest_pose
-            delta = float(self._latest_delta)
-            delta_dot = float(self._latest_delta_dot)
+            joint_delta = float(self._latest_delta)
+            joint_delta_dot = float(self._latest_delta_dot)
+            link_delta = float(self._latest_link_delta)
+            link_delta_dot = float(self._latest_link_delta_dot)
+            last_joint_time = float(self._last_delta_time)
+            last_link_time = float(self._last_link_delta_time)
+            delta_source = str(self._latest_delta_source)
             collision = bool(self._collision_flag)
 
         if pose is None:
             return None
+
+        use_link_delta = (
+            self.bend_state_use_link_fallback
+            and last_link_time > 0.0
+            and (last_joint_time <= 0.0 or (now - last_joint_time) > self.bend_state_joint_timeout_sec)
+        )
+        if use_link_delta:
+            delta = link_delta
+            delta_dot = link_delta_dot
+            delta_source = 'link_states'
+        else:
+            delta = joint_delta
+            delta_dot = joint_delta_dot
 
         p = pose.pose.pose.position
         q = pose.pose.pose.orientation
@@ -1201,6 +1305,7 @@ class RtBridgeServer(Node):
             'z_dot': w,
             'delta': delta,
             'delta_dot': delta_dot,
+            'delta_source': delta_source,
             'collision': collision,
         }
 
@@ -2073,6 +2178,7 @@ class RtBridgeServer(Node):
         info['bend_action_filt'] = float(action_now[1]) if len(action_now) > 1 else 0.0
         info['bend_actual_rad'] = float(last_state.get('delta', 0.0))
         info['bend_actual_rad_s'] = float(last_state.get('delta_dot', 0.0))
+        info['bend_state_source'] = str(last_state.get('delta_source', 'unknown'))
 
         if self._step_count >= self.max_episode_steps:
             truncated = True
