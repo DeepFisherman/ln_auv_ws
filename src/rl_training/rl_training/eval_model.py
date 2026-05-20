@@ -59,6 +59,10 @@ def _fallback_reward_components(info: Dict[str, Any], reward_cfg: Dict[str, Any]
     sideslip_deadband = max(0.0, float(reward_cfg.get('sideslip_deadband', 0.10)))
     w_near = float(reward_cfg.get('w_near', 0.04))
     near_track_threshold = max(0.0, float(reward_cfg.get('near_track_threshold', 0.05)))
+    w_energy = max(0.0, float(reward_cfg.get('w_energy', 0.0)))
+    w_smooth = max(0.0, float(reward_cfg.get('w_smooth', 0.0)))
+    w_depth_action = max(0.0, float(reward_cfg.get('w_depth_action', 0.0)))
+    w_depth_smooth = max(0.0, float(reward_cfg.get('w_depth_smooth', 0.0)))
     track_depth_alpha = float(reward_cfg.get('track_depth_alpha', 1.2))
     w_stall = float(reward_cfg.get('w_stall', 1.0))
     w_fail = float(reward_cfg.get('w_fail', 1.0))
@@ -94,6 +98,10 @@ def _fallback_reward_components(info: Dict[str, Any], reward_cfg: Dict[str, Any]
     course_score_now = _as_float(info.get('course_score_now', 1.0 - abs(course_err) / math.pi))
     sideslip_excess = _as_float(info.get('sideslip_excess', max(0.0, abs(sideslip_beta) - sideslip_deadband)))
     major_waypoint_hits = _as_float(info.get('major_waypoint_hits', 0.0))
+    action_energy = _as_float(info.get('action_energy', 0.0))
+    action_smooth = _as_float(info.get('action_smooth', 0.0))
+    a_depth_now = _as_float(info.get('a_depth_now', 0.0))
+    depth_action_delta = _as_float(info.get('depth_action_delta', 0.0))
 
     course_abs = w_course_abs * course_score_now if course_active else 0.0
     sideslip = -w_sideslip * sideslip_excess if course_active else 0.0
@@ -112,7 +120,19 @@ def _fallback_reward_components(info: Dict[str, Any], reward_cfg: Dict[str, Any]
         'course_abs': course_abs,
         'sideslip': sideslip,
         'course': course_abs + sideslip,
-        'near': w_near if (track_err_now <= near_track_threshold and not _as_bool(info.get('stall_flag', False))) else 0.0,
+        'near': (
+            w_near
+            if (
+                abs(e_lat) <= near_track_threshold
+                and abs(e_depth_path) <= near_track_threshold
+                and not _as_bool(info.get('stall_flag', False))
+            )
+            else 0.0
+        ),
+        'energy': -w_energy * action_energy,
+        'smooth': -w_smooth * action_smooth,
+        'depth_action': -w_depth_action * (a_depth_now * a_depth_now),
+        'depth_smooth': -w_depth_smooth * (depth_action_delta * depth_action_delta),
         'stall': -w_stall if _as_bool(info.get('stall_flag', False)) else 0.0,
         'waypoint': r_waypoint * major_waypoint_hits,
     }
@@ -266,8 +286,14 @@ def _run_one_episode(
     delta_s_series: List[float] = []
     progress_gate_series: List[float] = []
     path_index_series: List[int] = []
+    depth_action_series: List[float] = []
+    action_smooth_series: List[float] = []
+    link_state_source_steps = 0
 
     in_corridor_steps = 0
+    horizontal_under_10cm_steps = 0
+    vertical_under_10cm_steps = 0
+    both_under_10cm_steps = 0
     stall_steps = 0
     head_active_steps = 0
     fail_steps = 0
@@ -304,6 +330,8 @@ def _run_one_episode(
         delta_s = _as_float(last_info.get('delta_s', 0.0), 0.0)
         progress_gate = _as_float(last_info.get('progress_gate', 1.0), 1.0)
         path_idx = int(_as_float(last_info.get('path_index', 0), 0.0))
+        a_depth_now = _as_float(last_info.get('a_depth_now', 0.0), 0.0)
+        action_smooth = _as_float(last_info.get('action_smooth', 0.0), 0.0)
 
         e_lat_series.append(e_lat)
         e_depth_series.append(e_depth)
@@ -312,12 +340,18 @@ def _run_one_episode(
         delta_s_series.append(delta_s)
         progress_gate_series.append(progress_gate)
         path_index_series.append(path_idx)
+        depth_action_series.append(abs(a_depth_now))
+        action_smooth_series.append(action_smooth)
 
         within_corridor = bool(last_info.get('within_progress_corridor', False))
         if not within_corridor:
             within_corridor = bool(abs(e_lat) <= lat_corridor and abs(e_depth) <= depth_corridor)
 
         in_corridor_steps += 1 if within_corridor else 0
+        horizontal_under_10cm_steps += 1 if abs(e_lat) <= 0.10 else 0
+        vertical_under_10cm_steps += 1 if abs(e_depth) <= 0.10 else 0
+        both_under_10cm_steps += 1 if abs(e_lat) <= 0.10 and abs(e_depth) <= 0.10 else 0
+        link_state_source_steps += 1 if str(last_info.get('bend_state_source', '')) == 'link_states' else 0
         stall_steps += 1 if bool(last_info.get('stall_flag', False)) else 0
         head_active_steps += 1 if bool(last_info.get('head_reward_active', False)) else 0
         fail_steps += 1 if bool(last_info.get('fail', False)) else 0
@@ -341,24 +375,8 @@ def _run_one_episode(
     abs_lat = [abs(v) for v in e_lat_series]
     abs_depth = [abs(v) for v in e_depth_series]
 
-    horizontal_bins = [
-        0.0,
-        0.25 * lat_corridor,
-        0.5 * lat_corridor,
-        lat_corridor,
-        1.5 * lat_corridor,
-        2.0 * lat_corridor,
-        float('inf'),
-    ]
-    vertical_bins = [
-        0.0,
-        0.25 * depth_corridor,
-        0.5 * depth_corridor,
-        depth_corridor,
-        1.5 * depth_corridor,
-        2.0 * depth_corridor,
-        float('inf'),
-    ]
+    horizontal_bins = [0.0, 0.05, 0.10, 0.15, 0.20, lat_corridor, float('inf')]
+    vertical_bins = [0.0, 0.05, 0.10, 0.15, 0.20, depth_corridor, float('inf')]
 
     path_index_start = int(_as_float(info.get('path_index', 0), 0.0))
     path_index_end = int(_as_float(last_info.get('path_index', path_index_start), float(path_index_start)))
@@ -372,6 +390,9 @@ def _run_one_episode(
         'mean_abs_horizontal_error': float(_safe_mean(abs_lat)),
         'mean_abs_vertical_error': float(_safe_mean(abs_depth)),
         'path_adherence_percent': float(100.0 * in_corridor_steps / safe_steps),
+        'horizontal_under_10cm_ratio': float(horizontal_under_10cm_steps / safe_steps),
+        'vertical_under_10cm_ratio': float(vertical_under_10cm_steps / safe_steps),
+        'both_under_10cm_ratio': float(both_under_10cm_steps / safe_steps),
         'corridor_thresholds': {
             'lateral': float(lat_corridor),
             'vertical': float(depth_corridor),
@@ -383,6 +404,10 @@ def _run_one_episode(
             'max_speed_norm': float(max(speed_series) if speed_series else 0.0),
             'mean_delta_s': float(_safe_mean(delta_s_series)),
             'negative_progress_ratio': float(negative_progress_steps / safe_steps),
+            'bend_state_link_ratio': float(link_state_source_steps / safe_steps),
+            'depth_action_abs_mean': float(_safe_mean(depth_action_series)),
+            'depth_action_abs_max': float(max(depth_action_series) if depth_action_series else 0.0),
+            'action_smooth_mean': float(_safe_mean(action_smooth_series)),
             'mean_progress_gate': float(_safe_mean(progress_gate_series)),
             'stall_ratio': float(stall_steps / safe_steps),
             'head_reward_active_ratio': float(head_active_steps / safe_steps),
@@ -539,6 +564,9 @@ def main() -> None:
     path_completed_count = 0
     episode_overall_mean_errors = []
     episode_path_adherence = []
+    episode_horizontal_under_10cm = []
+    episode_vertical_under_10cm = []
+    episode_both_under_10cm = []
     episode_mean_abs_lat = []
     episode_mean_abs_depth = []
     episode_stall_ratios = []
@@ -565,6 +593,9 @@ def main() -> None:
         diag = _as_dict(metrics.get('additional_diagnostics'))
         episode_overall_mean_errors.append(_as_float(metrics.get('overall_mean_error', 0.0), 0.0))
         episode_path_adherence.append(_as_float(metrics.get('path_adherence_percent', 0.0), 0.0))
+        episode_horizontal_under_10cm.append(_as_float(metrics.get('horizontal_under_10cm_ratio', 0.0), 0.0))
+        episode_vertical_under_10cm.append(_as_float(metrics.get('vertical_under_10cm_ratio', 0.0), 0.0))
+        episode_both_under_10cm.append(_as_float(metrics.get('both_under_10cm_ratio', 0.0), 0.0))
         episode_mean_abs_lat.append(_as_float(metrics.get('mean_abs_horizontal_error', 0.0), 0.0))
         episode_mean_abs_depth.append(_as_float(metrics.get('mean_abs_vertical_error', 0.0), 0.0))
         episode_stall_ratios.append(_as_float(diag.get('stall_ratio', 0.0), 0.0))
@@ -599,6 +630,9 @@ def main() -> None:
     writer.add_scalar('eval/episode_count', float(len(episodes)), tb_step)
     writer.add_scalar('eval/overall_mean_error', _safe_mean(episode_overall_mean_errors), tb_step)
     writer.add_scalar('eval/path_adherence_percent', _safe_mean(episode_path_adherence), tb_step)
+    writer.add_scalar('eval/horizontal_under_10cm_ratio', _safe_mean(episode_horizontal_under_10cm), tb_step)
+    writer.add_scalar('eval/vertical_under_10cm_ratio', _safe_mean(episode_vertical_under_10cm), tb_step)
+    writer.add_scalar('eval/both_under_10cm_ratio', _safe_mean(episode_both_under_10cm), tb_step)
     writer.add_scalar('eval/mean_abs_horizontal_error', _safe_mean(episode_mean_abs_lat), tb_step)
     writer.add_scalar('eval/mean_abs_vertical_error', _safe_mean(episode_mean_abs_depth), tb_step)
     writer.add_scalar('eval/stall_ratio', _safe_mean(episode_stall_ratios), tb_step)
@@ -632,6 +666,12 @@ def main() -> None:
             'overall_mean_error_std': _safe_std(episode_overall_mean_errors),
             'path_adherence_percent_mean': _safe_mean(episode_path_adherence),
             'path_adherence_percent_std': _safe_std(episode_path_adherence),
+            'horizontal_under_10cm_ratio_mean': _safe_mean(episode_horizontal_under_10cm),
+            'horizontal_under_10cm_ratio_std': _safe_std(episode_horizontal_under_10cm),
+            'vertical_under_10cm_ratio_mean': _safe_mean(episode_vertical_under_10cm),
+            'vertical_under_10cm_ratio_std': _safe_std(episode_vertical_under_10cm),
+            'both_under_10cm_ratio_mean': _safe_mean(episode_both_under_10cm),
+            'both_under_10cm_ratio_std': _safe_std(episode_both_under_10cm),
             'mean_abs_horizontal_error_mean': _safe_mean(episode_mean_abs_lat),
             'mean_abs_horizontal_error_std': _safe_std(episode_mean_abs_lat),
             'mean_abs_vertical_error_mean': _safe_mean(episode_mean_abs_depth),

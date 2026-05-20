@@ -237,6 +237,7 @@ class RtBridgeServer(Node):
         self.declare_parameter('sideslip_deadband', 0.10)
         self.declare_parameter('w_energy', 0.0)
         self.declare_parameter('w_smooth', 0.0)
+        self.declare_parameter('w_depth_action', 0.0)
         self.declare_parameter('w_depth_smooth', 0.0)
         self.declare_parameter('w_stall', 1.0)
         self.declare_parameter('stall_min_episode_steps_to_check', 20)
@@ -264,6 +265,22 @@ class RtBridgeServer(Node):
         self.declare_parameter('curriculum_path_points_stage2', 6)
         self.declare_parameter('curriculum_path_points_stage3', 8)
         self.declare_parameter('curriculum_path_points_stage4', 10)
+        self.declare_parameter('curriculum_progress_corridor_lat_stage1', 0.30)
+        self.declare_parameter('curriculum_progress_corridor_lat_stage2', 0.25)
+        self.declare_parameter('curriculum_progress_corridor_lat_stage3', 0.18)
+        self.declare_parameter('curriculum_progress_corridor_lat_stage4', 0.12)
+        self.declare_parameter('curriculum_progress_corridor_depth_stage1', 0.30)
+        self.declare_parameter('curriculum_progress_corridor_depth_stage2', 0.25)
+        self.declare_parameter('curriculum_progress_corridor_depth_stage3', 0.22)
+        self.declare_parameter('curriculum_progress_corridor_depth_stage4', 0.18)
+        self.declare_parameter('curriculum_max_lateral_error_stage1', 1.20)
+        self.declare_parameter('curriculum_max_lateral_error_stage2', 0.90)
+        self.declare_parameter('curriculum_max_lateral_error_stage3', 0.60)
+        self.declare_parameter('curriculum_max_lateral_error_stage4', 0.40)
+        self.declare_parameter('curriculum_max_depth_error_stage1', 1.20)
+        self.declare_parameter('curriculum_max_depth_error_stage2', 1.00)
+        self.declare_parameter('curriculum_max_depth_error_stage3', 0.80)
+        self.declare_parameter('curriculum_max_depth_error_stage4', 0.60)
 
         self.declare_parameter('max_roll_deg', 50.0)
         self.declare_parameter('max_pitch_deg', 40.0)
@@ -458,6 +475,7 @@ class RtBridgeServer(Node):
         self.sideslip_deadband = max(0.0, float(self.get_parameter('sideslip_deadband').value))
         self.w_energy = float(self.get_parameter('w_energy').value)
         self.w_smooth = float(self.get_parameter('w_smooth').value)
+        self.w_depth_action = max(0.0, float(self.get_parameter('w_depth_action').value))
         self.w_depth_smooth = max(0.0, float(self.get_parameter('w_depth_smooth').value))
         self.w_stall = float(self.get_parameter('w_stall').value)
         self.stall_min_episode_steps_to_check = max(0, int(self.get_parameter('stall_min_episode_steps_to_check').value))
@@ -480,6 +498,22 @@ class RtBridgeServer(Node):
         self.curriculum_path_points_stage2 = max(2, int(self.get_parameter('curriculum_path_points_stage2').value))
         self.curriculum_path_points_stage3 = max(2, int(self.get_parameter('curriculum_path_points_stage3').value))
         self.curriculum_path_points_stage4 = max(2, int(self.get_parameter('curriculum_path_points_stage4').value))
+        self.curriculum_progress_corridor_lat_stage1 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_lat_stage1').value))
+        self.curriculum_progress_corridor_lat_stage2 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_lat_stage2').value))
+        self.curriculum_progress_corridor_lat_stage3 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_lat_stage3').value))
+        self.curriculum_progress_corridor_lat_stage4 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_lat_stage4').value))
+        self.curriculum_progress_corridor_depth_stage1 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_depth_stage1').value))
+        self.curriculum_progress_corridor_depth_stage2 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_depth_stage2').value))
+        self.curriculum_progress_corridor_depth_stage3 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_depth_stage3').value))
+        self.curriculum_progress_corridor_depth_stage4 = max(1e-4, float(self.get_parameter('curriculum_progress_corridor_depth_stage4').value))
+        self.curriculum_max_lateral_error_stage1 = max(1e-4, float(self.get_parameter('curriculum_max_lateral_error_stage1').value))
+        self.curriculum_max_lateral_error_stage2 = max(1e-4, float(self.get_parameter('curriculum_max_lateral_error_stage2').value))
+        self.curriculum_max_lateral_error_stage3 = max(1e-4, float(self.get_parameter('curriculum_max_lateral_error_stage3').value))
+        self.curriculum_max_lateral_error_stage4 = max(1e-4, float(self.get_parameter('curriculum_max_lateral_error_stage4').value))
+        self.curriculum_max_depth_error_stage1 = max(1e-4, float(self.get_parameter('curriculum_max_depth_error_stage1').value))
+        self.curriculum_max_depth_error_stage2 = max(1e-4, float(self.get_parameter('curriculum_max_depth_error_stage2').value))
+        self.curriculum_max_depth_error_stage3 = max(1e-4, float(self.get_parameter('curriculum_max_depth_error_stage3').value))
+        self.curriculum_max_depth_error_stage4 = max(1e-4, float(self.get_parameter('curriculum_max_depth_error_stage4').value))
 
         self.progress_scale = max(1e-4, float(self.get_parameter('progress_scale').value))
         self.eps_s = max(0.0, float(self.get_parameter('eps_s').value))
@@ -726,6 +760,10 @@ class RtBridgeServer(Node):
         self._last_train_step = 0
         self._curriculum_stage = 'fixed'
         self._curriculum_points_active = int(self.path.num_points)
+        self._curriculum_progress_corridor_lat_active = float(self.progress_corridor_lat)
+        self._curriculum_progress_corridor_depth_active = float(self.progress_corridor_depth)
+        self._curriculum_max_lateral_error_active = float(self.max_lateral_error)
+        self._curriculum_max_depth_error_active = float(self.max_depth_error)
         self._unstable_consecutive_count = 0
         self._stall_consecutive_count = 0
         self._last_control_cmd = [0.0, 0.0, 0.0]
@@ -1015,7 +1053,7 @@ class RtBridgeServer(Node):
                 self.get_logger().warning(f'invalid reset pose field {key}: {raw}')
         return pose
 
-    def _resolve_curriculum_path_points(self, request: Dict[str, Any]) -> Tuple[int, str, int]:
+    def _resolve_curriculum_profile(self, request: Dict[str, Any]) -> Tuple[int, str, int, float, float, float, float]:
         curriculum_override = request.get('curriculum_enable_path_points', None)
         if isinstance(curriculum_override, bool):
             curriculum_enabled = curriculum_override
@@ -1030,15 +1068,55 @@ class RtBridgeServer(Node):
             train_step = self._last_train_step
 
         if not curriculum_enabled:
-            return int(self.path_num_points_default), 'fixed', int(train_step)
+            return (
+                int(self.path_num_points_default),
+                'fixed',
+                int(train_step),
+                float(self.progress_corridor_lat),
+                float(self.progress_corridor_depth),
+                float(self.max_lateral_error),
+                float(self.max_depth_error),
+            )
 
         if train_step < self.curriculum_step_stage1_end:
-            return int(self.curriculum_path_points_stage1), 'stage1', int(train_step)
+            return (
+                int(self.curriculum_path_points_stage1),
+                'stage1',
+                int(train_step),
+                float(self.curriculum_progress_corridor_lat_stage1),
+                float(self.curriculum_progress_corridor_depth_stage1),
+                float(self.curriculum_max_lateral_error_stage1),
+                float(self.curriculum_max_depth_error_stage1),
+            )
         if train_step < self.curriculum_step_stage2_end:
-            return int(self.curriculum_path_points_stage2), 'stage2', int(train_step)
+            return (
+                int(self.curriculum_path_points_stage2),
+                'stage2',
+                int(train_step),
+                float(self.curriculum_progress_corridor_lat_stage2),
+                float(self.curriculum_progress_corridor_depth_stage2),
+                float(self.curriculum_max_lateral_error_stage2),
+                float(self.curriculum_max_depth_error_stage2),
+            )
         if train_step < self.curriculum_step_stage3_end:
-            return int(self.curriculum_path_points_stage3), 'stage3', int(train_step)
-        return int(self.curriculum_path_points_stage4), 'stage4', int(train_step)
+            return (
+                int(self.curriculum_path_points_stage3),
+                'stage3',
+                int(train_step),
+                float(self.curriculum_progress_corridor_lat_stage3),
+                float(self.curriculum_progress_corridor_depth_stage3),
+                float(self.curriculum_max_lateral_error_stage3),
+                float(self.curriculum_max_depth_error_stage3),
+            )
+        return (
+            int(self.curriculum_path_points_stage4),
+            'stage4',
+            int(train_step),
+            float(self.curriculum_progress_corridor_lat_stage4),
+            float(self.curriculum_progress_corridor_depth_stage4),
+            float(self.curriculum_max_lateral_error_stage4),
+            float(self.curriculum_max_depth_error_stage4),
+        )
 
     def _sample_domain_randomization(self) -> None:
         if self.dr_enable_thruster_gain:
@@ -1690,13 +1768,17 @@ class RtBridgeServer(Node):
         sideslip_beta = float(motion['sideslip_beta'])
         course_err = float(motion['course_err'])
         progress_term = float(delta_s)
+        active_progress_corridor_lat = float(self._curriculum_progress_corridor_lat_active)
+        active_progress_corridor_depth = float(self._curriculum_progress_corridor_depth_active)
+        active_max_lateral_error = float(self._curriculum_max_lateral_error_active)
+        active_max_depth_error = float(self._curriculum_max_depth_error_active)
 
         within_progress_corridor = bool(
-            abs(e_lat) <= self.progress_corridor_lat
-            and abs(e_depth_path) <= self.progress_corridor_depth
+            abs(e_lat) <= active_progress_corridor_lat
+            and abs(e_depth_path) <= active_progress_corridor_depth
         )
-        corridor_lat_scale = max(1e-6, self.progress_corridor_lat)
-        corridor_depth_scale = max(1e-6, self.progress_corridor_depth)
+        corridor_lat_scale = max(1e-6, active_progress_corridor_lat)
+        corridor_depth_scale = max(1e-6, active_progress_corridor_depth)
         norm_lat = abs(e_lat) / corridor_lat_scale
         norm_depth = abs(e_depth_path) / corridor_depth_scale
         progress_gate_soft = math.exp(-0.5 * (norm_lat * norm_lat + norm_depth * norm_depth))
@@ -1707,8 +1789,8 @@ class RtBridgeServer(Node):
         progress_term_gated = progress_term * progress_gate
         reward_component_progress = self.w_p * progress_term_gated
 
-        offtrack_lat_excess = max(0.0, abs(e_lat) - self.progress_corridor_lat)
-        offtrack_depth_excess = max(0.0, abs(e_depth_path) - self.progress_corridor_depth)
+        offtrack_lat_excess = max(0.0, abs(e_lat) - active_progress_corridor_lat)
+        offtrack_depth_excess = max(0.0, abs(e_depth_path) - active_progress_corridor_depth)
         reward_component_progress_corridor = -self.w_progress_offtrack * (offtrack_lat_excess + offtrack_depth_excess)
 
         track_err_now = (
@@ -1726,10 +1808,15 @@ class RtBridgeServer(Node):
         reward_component_tracking = reward_component_tracking_improve + reward_component_tracking_abs
 
         stall_flag = bool(delta_s < self.eps_s and speed_norm < self.eps_v)
+        near_track_active = bool(
+            abs(e_lat) <= self.near_track_threshold
+            and abs(e_depth_path) <= self.near_track_threshold
+            and not stall_flag
+        )
 
         reward_component_near = (
             self.w_near
-            if (track_err_now <= self.near_track_threshold and not stall_flag)
+            if near_track_active
             else 0.0
         )
 
@@ -1770,6 +1857,14 @@ class RtBridgeServer(Node):
         a_depth_now = float(action_now[2]) if len(action_now) > 2 else 0.0
         a_depth_prev = float(action_prev[2]) if len(action_prev) > 2 else 0.0
         depth_action_delta = a_depth_now - a_depth_prev
+        action_energy = sum(float(a) * float(a) for a in action_now)
+        action_smooth = sum(
+            (float(a_now) - float(a_prev)) * (float(a_now) - float(a_prev))
+            for a_now, a_prev in zip(action_now, action_prev)
+        )
+        reward_component_energy = -self.w_energy * action_energy
+        reward_component_smooth = -self.w_smooth * action_smooth
+        reward_component_depth_action = -self.w_depth_action * (a_depth_now * a_depth_now)
         reward_component_depth_smooth = -self.w_depth_smooth * (depth_action_delta * depth_action_delta)
 
         if stall_flag and self._step_count >= self.stall_min_episode_steps_to_check and not self.path.completed:
@@ -1786,6 +1881,9 @@ class RtBridgeServer(Node):
             + reward_component_heading_perp
             + reward_component_course
             + reward_component_near
+            + reward_component_energy
+            + reward_component_smooth
+            + reward_component_depth_action
             + reward_component_depth_smooth
             + reward_component_stall
         )
@@ -1823,8 +1921,8 @@ class RtBridgeServer(Node):
             goal_escape = bool((not self.path.completed) and near_last_sample and dist_to_goal > self.goal_escape_distance)
 
         too_far = (
-            abs(e_lat) > self.max_lateral_error
-            or abs(tracking['e_depth_path']) > self.max_depth_error
+            abs(e_lat) > active_max_lateral_error
+            or abs(tracking['e_depth_path']) > active_max_depth_error
             or goal_escape
         )
         collision = bool(state['collision'])
@@ -1898,6 +1996,10 @@ class RtBridgeServer(Node):
             'e_lat': float(e_lat),
             'e_depth_path': float(e_depth_path),
             'within_progress_corridor': within_progress_corridor,
+            'active_progress_corridor_lat': float(active_progress_corridor_lat),
+            'active_progress_corridor_depth': float(active_progress_corridor_depth),
+            'active_max_lateral_error': float(active_max_lateral_error),
+            'active_max_depth_error': float(active_max_depth_error),
             'progress_gate': float(progress_gate),
             'progress_gate_soft': float(progress_gate_soft),
             'progress_term_gated': float(progress_term_gated),
@@ -1927,6 +2029,7 @@ class RtBridgeServer(Node):
             'track_improve_clipped': float(track_improve_clipped),
             'track_err_now': float(track_err_now),
             'track_err_prev': float(track_err_prev),
+            'near_track_active': bool(near_track_active),
             'stall_flag': stall_flag,
             'stall_consecutive_count': int(self._stall_consecutive_count),
             'stall_consecutive_required': int(self.stall_consecutive_steps_to_fail),
@@ -1953,6 +2056,8 @@ class RtBridgeServer(Node):
             'a_depth_now': float(a_depth_now),
             'a_depth_prev': float(a_depth_prev),
             'depth_action_delta': float(depth_action_delta),
+            'action_energy': float(action_energy),
+            'action_smooth': float(action_smooth),
             'reward_component_progress': float(reward_component_progress),
             'reward_component_progress_corridor': float(reward_component_progress_corridor),
             'reward_component_tracking': float(reward_component_tracking),
@@ -1967,6 +2072,9 @@ class RtBridgeServer(Node):
             'reward_component_crab': float(reward_component_crab),
             'reward_component_course': float(reward_component_course),
             'reward_component_near': float(reward_component_near),
+            'reward_component_energy': float(reward_component_energy),
+            'reward_component_smooth': float(reward_component_smooth),
+            'reward_component_depth_action': float(reward_component_depth_action),
             'reward_component_depth_smooth': float(reward_component_depth_smooth),
             'reward_component_stall': float(reward_component_stall),
             'reward_component_waypoint': float(reward_component_waypoint),
@@ -1984,7 +2092,15 @@ class RtBridgeServer(Node):
         self._unstable_consecutive_count = 0
         self._stall_consecutive_count = 0
         path_seed, path_seed_source = self._resolve_path_seed(request)
-        curriculum_points, curriculum_stage, train_step = self._resolve_curriculum_path_points(request)
+        (
+            curriculum_points,
+            curriculum_stage,
+            train_step,
+            curriculum_progress_corridor_lat,
+            curriculum_progress_corridor_depth,
+            curriculum_max_lateral_error,
+            curriculum_max_depth_error,
+        ) = self._resolve_curriculum_profile(request)
         reset_pose = self._resolve_reset_pose(request)
 
         with self._state_lock:
@@ -2026,6 +2142,10 @@ class RtBridgeServer(Node):
         self._last_train_step = int(train_step)
         self._curriculum_stage = str(curriculum_stage)
         self._curriculum_points_active = int(curriculum_points)
+        self._curriculum_progress_corridor_lat_active = float(curriculum_progress_corridor_lat)
+        self._curriculum_progress_corridor_depth_active = float(curriculum_progress_corridor_depth)
+        self._curriculum_max_lateral_error_active = float(curriculum_max_lateral_error)
+        self._curriculum_max_depth_error_active = float(curriculum_max_depth_error)
         self._regenerate_path(
             (reset_pose['x'], reset_pose['y'], reset_pose['z']),
             path_seed,
@@ -2045,6 +2165,10 @@ class RtBridgeServer(Node):
         info['train_step'] = int(self._last_train_step)
         info['curriculum_stage'] = str(self._curriculum_stage)
         info['curriculum_points_active'] = int(self._curriculum_points_active)
+        info['curriculum_progress_corridor_lat'] = float(self._curriculum_progress_corridor_lat_active)
+        info['curriculum_progress_corridor_depth'] = float(self._curriculum_progress_corridor_depth_active)
+        info['curriculum_max_lateral_error'] = float(self._curriculum_max_lateral_error_active)
+        info['curriculum_max_depth_error'] = float(self._curriculum_max_depth_error_active)
 
         return {
             'ok': True,

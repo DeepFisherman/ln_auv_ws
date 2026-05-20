@@ -237,8 +237,11 @@ def rollout_trajectory(model, env, max_steps: int, deterministic: bool) -> Dict[
         'tracking_metrics': {
             'e_lat_abs_mean': float(sum(abs(v) for v in e_lat_list) / n),
             'e_lat_abs_max': float(max(abs(v) for v in e_lat_list)),
+            'e_lat_abs_under_10cm_ratio': float(sum(1 for v in e_lat_list if abs(v) <= 0.10) / n),
+            'e_lat_abs_under_15cm_ratio': float(sum(1 for v in e_lat_list if abs(v) <= 0.15) / n),
             'e_depth_abs_mean': float(sum(abs(v) for v in e_depth_list) / n),
             'e_depth_abs_max': float(max(abs(v) for v in e_depth_list)),
+            'e_depth_abs_under_10cm_ratio': float(sum(1 for v in e_depth_list if abs(v) <= 0.10) / n),
             'psi_look_abs_mean_deg': float(sum(abs(v) for v in psi_look_list) / n * 180.0 / math.pi),
             'psi_look_abs_max_deg': float(max(abs(v) for v in psi_look_list) * 180.0 / math.pi),
             'psi_look_abs_over_45_ratio': float(sum(1 for v in psi_look_list if abs(v) > math.radians(45.0)) / n),
