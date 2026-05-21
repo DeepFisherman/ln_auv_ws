@@ -91,6 +91,28 @@ def rotate_world_to_body(dx: float, dy: float, dz: float, yaw: float) -> Tuple[f
     return x_b, y_b, dz
 
 
+def parse_positive_int_list(value: Any, default: Sequence[int]) -> List[int]:
+    if value is None:
+        raw_values = list(default)
+    elif isinstance(value, str):
+        raw_values = [part.strip() for part in value.split(',') if part.strip()]
+    elif isinstance(value, Sequence):
+        raw_values = list(value)
+    else:
+        raw_values = [value]
+
+    out: List[int] = []
+    for raw in raw_values:
+        try:
+            item = int(raw)
+        except Exception:
+            continue
+        if item > 0 and item not in out:
+            out.append(item)
+
+    return out or [int(v) for v in default if int(v) > 0]
+
+
 def huber_loss(value: float, delta: float) -> float:
     a = abs(float(value))
     d = max(1e-6, float(delta))
@@ -303,6 +325,8 @@ class RtBridgeServer(Node):
 
         # Observation
         self.declare_parameter('lookahead_steps', 8)
+        self.declare_parameter('lookahead_obs_offsets', [2, 6, 10, 14])
+        self.declare_parameter('lookahead_obs_xy_scale', 10.0)
         self.declare_parameter('kappa_near_offset', 2)
         self.declare_parameter('kappa_look_offset', 6)
         self.declare_parameter('kappa_scale', 0.25)
@@ -536,6 +560,11 @@ class RtBridgeServer(Node):
         self.workspace_z_max = float(self.get_parameter('workspace_z_max').value)
 
         self.lookahead_steps = max(1, int(self.get_parameter('lookahead_steps').value))
+        self.lookahead_obs_offsets = parse_positive_int_list(
+            self.get_parameter('lookahead_obs_offsets').value,
+            [2, 6, 10, 14],
+        )
+        self.lookahead_obs_xy_scale = max(1e-6, float(self.get_parameter('lookahead_obs_xy_scale').value))
         self.kappa_near_offset = max(1, int(self.get_parameter('kappa_near_offset').value))
         self.kappa_look_offset = max(1, int(self.get_parameter('kappa_look_offset').value))
         self.kappa_scale = max(1e-6, float(self.get_parameter('kappa_scale').value))
@@ -750,7 +779,8 @@ class RtBridgeServer(Node):
         self._dr_surge_gain = 1.0
         self._dr_vertical_gain = 1.0
         self._dr_sensor_noise_std = 0.0
-        self.obs_dim = 28
+        self.obs_base_dim = 28
+        self.obs_dim = self.obs_base_dim + 4 * len(self.lookahead_obs_offsets)
 
         self._last_advanced_index = -1
         self._next_major_waypoint_index = 1
@@ -1523,6 +1553,31 @@ class RtBridgeServer(Node):
             'course_err': float(course_err),
         }
 
+    def _horizontal_lookahead_obs(self, state: Dict[str, float], tracking: Dict[str, Any]) -> List[float]:
+        features: List[float] = []
+        if not self._path_points:
+            return [0.0] * (4 * len(self.lookahead_obs_offsets))
+
+        near_idx = int(tracking.get('near_idx', 0))
+        near_idx = max(0, min(near_idx, len(self._path_points) - 1))
+        scale = max(1e-6, self.lookahead_obs_xy_scale)
+
+        for offset in self.lookahead_obs_offsets:
+            idx = min(near_idx + int(offset), len(self._path_points) - 1)
+            point = self._path_points[idx]
+            dx = point[0] - state['x']
+            dy = point[1] - state['y']
+            x_b, y_b, _ = rotate_world_to_body(dx, dy, 0.0, state['yaw'])
+            psi_err = wrap_to_pi(self._path_heading_at(idx) - state['yaw'])
+            features.extend([
+                clamp(x_b / scale, -1.0, 1.0),
+                clamp(y_b / scale, -1.0, 1.0),
+                math.sin(psi_err),
+                math.cos(psi_err),
+            ])
+
+        return features
+
     # ----------------------------- Control -----------------------------
     def _rate_limit(self, value: float, prev: float, rate_limit: float, dt: float) -> float:
         max_step = max(0.0, rate_limit) * dt
@@ -1673,6 +1728,8 @@ class RtBridgeServer(Node):
             tracking['p_look_b'][0],
             tracking['p_look_b'][1],
             tracking['p_look_b'][2],
+            # Multi-scale horizontal lookahead: x/y in body frame, heading sin/cos (4 * N)
+            *self._horizontal_lookahead_obs(state, tracking),
             # Explicit tracking errors (2)
             e_lat,
             e_depth_path,
@@ -1733,6 +1790,9 @@ class RtBridgeServer(Node):
             'course_err': float(motion['course_err']),
             'sideslip_beta': float(motion['sideslip_beta']),
             'horizontal_speed': float(motion['horizontal_speed']),
+            'obs_dim': int(self.obs_dim),
+            'lookahead_obs_offsets': list(self.lookahead_obs_offsets),
+            'lookahead_obs_xy_scale': float(self.lookahead_obs_xy_scale),
         }
         return obs, info
 

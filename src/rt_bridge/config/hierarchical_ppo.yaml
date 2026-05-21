@@ -131,6 +131,8 @@ rt_bridge_server:
     workspace_z_max: -20.0
 
     lookahead_steps: 6
+    lookahead_obs_offsets: [2, 6, 10, 14]
+    lookahead_obs_xy_scale: 10.0
     kappa_near_offset: 2
     kappa_look_offset: 8
     kappa_scale: 0.25
@@ -215,7 +217,7 @@ training:
   env:
     host: 127.0.0.1
     port: 9900
-    obs_dim: 28
+    obs_dim: 44
     action_dim: 3
     timeout_sec: 20.0
     tanh_action: false # 动作裁剪

@@ -55,7 +55,7 @@ def main() -> None:
 
     host = args.host.strip() or str(env_cfg.get('host', '127.0.0.1'))
     port = int(args.port if args.port is not None else env_cfg.get('port', 9900))
-    obs_dim = int(env_cfg.get('obs_dim', 22))
+    obs_dim = int(env_cfg.get('obs_dim', 44))
     action_dim = int(env_cfg.get('action_dim', 3))
 
     ok_import, missing, import_errors = _import_check()
